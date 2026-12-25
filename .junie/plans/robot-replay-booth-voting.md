@@ -5,67 +5,74 @@ sessionId: session-261225-191350-icv9
 # Requirements
 
 ### Scope
-1. Replace the canvas pillars with original, rounded robot soldiers: a larger gold lone player and distinctive red enemies. Animate walking, aiming, laser fire, hits and a non-graphic sparks/fall/grey power-down; retain labels, depth order, reduced-motion support and laptop performance.
-2. Add **Booth vs You** alongside the unchanged single-player experience. Each booth screen creates its own short-code room; its QR, countdown, votes, crowd percentages, replay and personal phone results are isolated to that room. Include a screen control to simulate crowd votes without phones.
-
-Keep all artwork original. Render must use practice rounds only. Real match rounds may be loaded only when running locally, from a folder outside the project configured by an environment variable; never copy them into the repository or serve them publicly. Phones must never be able to request round data or private files. A browser identifier enforces one vote per room per round in normal use; clearing site data or using another browser can bypass it.
+- Add **Be the Clutch** alongside the existing guessing game and Booth vs You. Five increasingly difficult levels each contain 3–4 roughly six-second decisions, animated using the existing robots; level 4 onward hides some enemies. Show Time left, Health and Noise, and score the result, remaining health and time, and streak.
+- Tune one clearly named difficulty config so a careful player wins about two-thirds of level 1 rounds and one-quarter of level 5 rounds.
+- Peek is risky and noisy; Hold is quiet but costs time; Sprint saves time but makes noise; the once-per-round Decoy draws one enemy away. Offer Plant or Defuse at the bomb. Enemies respond to noise and repeated moves; seeded randomness makes outcomes varied and reproducible. In the new booth variant, phones vote each moment and the most-voted legal move plays.
+- Update the rules and hints screen with all five moves, the Time, Health and Noise meters, and two or three strategic hints. Show a short dismissible quiet-versus-loud-moves tip in the first moment of the first round.
+- Make Be the Clutch the highlighted main start-screen choice, with the guessing game and Booth vs You as clearly labelled alternatives.
+- Show the matching aggregate professional win rate after each round, or “rare situation” below 10 cases. Keep existing guessing and booth experiences, room isolation, QR codes and simulated crowds working.
+- Use only original artwork and practice scenarios on Render. Never inspect real match files during development; the user runs the generator locally. Match files and private rounds remain outside the repository and unavailable to phones or public routes. Commit only aggregate `stats.json`, initially empty until the user generates real totals.
 
 # Technical Design
 
 ### Approach
-- Extend `index.html`’s existing `draw()`, depth-sorted units and `kills` timeline with lightweight canvas robot poses and effects. Preserve its single-player `round()`, `call()` and `verdict()` flow.
-- Add an in-memory Node server that creates an independent room whenever a booth screen opens, with a short room code and isolated round, deadline, votes, split and results. No configured host credential is required; phone APIs are explicitly allowlisted and expose only room voting status and the caller's correctness, never round data or private files.
-- Use practice rounds for every Render deployment. In local runs only, optionally load real rounds from an environment-configured directory outside the project; keep them server-side and never expose them through static paths or phone APIs. Update `make-rounds.js` so generated private data is written only to that external configured directory. Preserve standalone practice play.
-- Display a room-specific QR code using a small QR library and a configured LAN/public base URL. Listen on `0.0.0.0` and `PORT` for local Wi-Fi and Render. In-memory rooms reset on restart and require a single server instance.
-- `.gitignore` already excludes `real-rounds.js` and raw match inputs; retain these exclusions and ensure no generated private-round file is written into the project.
+- Share one deterministic rules engine between browser solo play and server-authoritative booth play; seed each round separately, keep booth seeds server-side during play, and derive animation events from resolved moves rather than the fixed `answer` and `kills` of a practice replay. Use practice scenarios as starting situations, not predetermined outcomes. Reuse `index.html`'s `drawRobot()`, depth ordering, timer and heartbeat, and preserve existing guessing functions.
+- Give booth rooms an explicit game type. Extend `server.js`'s existing screen-token, per-room deadline and vote state for moment votes; `phone.html` receives only legal move choices and voting status, never scene or match data. Identify each vote by round and moment, reject duplicate, stale and late submissions, reset votes each moment, and adapt Simulate crowd to legal choices. Resolve ties with the seeded engine; default to Hold if nobody votes or a solo player times out. Existing win/lose rooms retain their current contract.
+- `make-stats.js` streams one external `.jsonl.zst` file at a time with Node's streaming Zstandard decompressor and line reader, following `make-rounds.js` event conventions while retaining only current-round state and aggregate counters. Count each distinct situation at most once per round and lone side; exclude incomplete cases. Bucket remaining time as 0–14, 15–29, 30–59 and 60+ seconds. Write only side, enemy count, planted state, time bucket, case count and wins to `stats.json`; never output names, IDs, positions or event records. Require Node 22.15+ for this script and reject an input folder resolving inside the project.
+- Match statistics to the initial situation of each interactive round. Serve `stats.json` through the static allowlist; an empty or missing bucket is rare, and a failed fetch displays statistics unavailable. Standalone `file:` play remains usable even where the browser blocks local JSON fetches. Leave production private-round safeguards unchanged.
+
+### Files and contracts
+- Add `clutch-engine.js`: shared browser/Node rules, seeded state transitions and animation events, with difficulty values in one clearly named config object; add focused synthetic tests.
+- Update `index.html`: mode selection, solo moments, robot animation, meters, results and booth screen integration.
+- Update `server.js`, `phone.html` and `server.test.js`: room game type, moment polling/voting, simulation and isolation tests; allowlist the shared engine and aggregate statistics.
+- Add `make-stats.js`, `stats.json` and synthetic generator tests; update `package.json` with a generator command and document its Node requirement. Commit the initial empty aggregate file; the user can populate and recommit it after running the script locally.
+- Aggregate shape: `{version: 1, situations: [{side, enemies, planted, timeBucket, cases, wins}]}`. Phone move submissions include `{voterId, roundNumber, momentNumber, choice}`; phone responses expose only mode, phase, deadline, available choices and personal vote status.
 
 ```mermaid
 graph LR
-  Screen -->|create room, control and display state| Server
-  Server -->|room timing and split| Screen
-  Phone -->|room vote| Server
-  Server -->|room status and personal correctness| Phone
+  Rules[Shared rules] --> Solo[Browser solo]
+  Rules --> Server[Booth server]
+  Screen[Booth screen] --> Server
+  Phone -->|move vote| Server
+  Files[Local match files] -->|user runs generator| Stats[Aggregate stats]
+  Stats --> Screen
+  Stats --> Solo
 ```
 
-### Files
-- `index.html`: robot rendering, mode selection and booth screen integration.
-- `server.js`: room creation, screen and phone routes, local-only private-round loading, and in-memory room/vote state.
-- `phone.html`: mobile voting and personal result interface.
-- `package.json` and lockfile: server start command and QR dependency.
-- `make-rounds.js`: write generated private rounds only to the external directory configured for local use.
-- `.gitignore`: retain private-data exclusions; add dependency exclusions if needed.
-
-# Testing
-
-### Checks
-- Exercise existing single-player scoring, labels, depth sorting, replay and reduced-motion behavior with practice rounds and, when available, local private rounds.
-- Check independent room codes and state, timed voting, duplicate and late votes, zero-vote percentages, reconnects, split-before-replay, personal results and simulated crowd totals across separate browsers/screens.
-- Verify Render uses practice data even if private-round configuration is present; local private rounds load only from outside the project, are not generated into the repository, and cannot be requested by phones or static paths. Smoke-test LAN access and Render-compatible configuration.
+### Validation
+Use synthetic event streams only. Check deterministic moves, repetition and noise reactions, level progression, score and reduced motion; statistics bucketing, privacy, streaming and the 10-case threshold; and booth room isolation, moment voting, ties, zero/late/duplicate votes, simulation and reconnects. Regression-check both existing modes and Render's practice-only behavior.
 
 # Delivery Steps
 
-### ✓ Step 1: Draw the new robot soldiers
-The arena displays original robots in place of pillars without changing single-player gameplay.
+### ✓ Step 1: Build the shared clutch rules
+The new rules resolve seeded decisions and emit moment animation events.
 
-- Replace the unit drawing in `index.html` with distinct gold and red canvas designs, retaining labels and depth sorting.
-- Check silhouettes, readability and normal single-player screens.
+- Add `clutch-engine.js` with level setup, legal moves, meters, enemy reactions, one-use decoys and round scoring.
+- Keep tunable difficulty values together in a clearly named config object; use fixed-seed synthetic trials of a careful strategy to target about 2/3 wins at level 1 and 1/4 at level 5.
+- Use practice starting situations and test seeded reproducibility, move legality, difficulty and scoring with synthetic scenarios.
 
-### ✓ Step 2: Animate the replay robots
-Replay events drive movement, combat and non-graphic power-down animations.
+### ✓ Step 2: Add solo Be the Clutch play
+Players can choose the new mode and play five animated decision rounds.
 
-- Use the existing positions and `kills` timing for walking, aiming, muzzle flashes, bolts, hit reactions, sparks and falls.
-- Check reduced motion, unknown attackers and rendering performance.
+- Extend `index.html` with mode selection, six-second decisions, heartbeat, meters, progressive difficulty and final scores.
+- Update the rules and hints screen with the five moves, three meters and two or three hints; add a dismissible quiet-versus-loud tip on the first moment of the first round.
+- Highlight Be the Clutch as the main start-screen choice and clearly label the guessing and Booth vs You alternatives.
+- Animate resolved moments with existing robot rendering and check the existing guessing mode still works.
 
-### ✓ Step 3: Add room-based booth round and voting state
-A local Node server creates isolated rooms and manages timed rounds, accepting at most one vote per browser identifier per room and round.
+### ✓ Step 3: Generate and display aggregate statistics
+Each interactive round can show the appropriate aggregate win rate or rare-situation message.
 
-- Add `server.js`, `package.json` and a lockfile; configure `PORT`, LAN/public URL and an environment variable for a local private-round folder outside the project.
-- Make Render practice-only and local private-round loading server-side; remove the host credential and keep phone routes allowlisted with no round-data or private-file access.
-- Check room isolation, deadlines, duplicate votes, zero votes, restart behavior, deployment data selection and route restrictions.
+- Add streaming `make-stats.js`, an initially empty tracked `stats.json`, and the generator command; read only from the user's external directory when they run it.
+- Match the initial situation in `index.html`, handle unavailable data, and test aggregation and privacy using synthetic files only.
 
-### ✓ Step 4: Connect the booth screen and phones
-Visitors can scan, vote and see their result while the screen presents the split and replay.
+### ✓ Step 4: Add moment voting to booth rooms
+Each interactive booth room independently resolves the crowd's choice at every moment.
 
-- Add the booth mode, room QR display and **Simulate crowd** control to `index.html`, and create the mobile voting page `phone.html`.
-- Synchronize each room's countdown, split, replay and personal correctness with server state; retain standalone single-player access.
-- Exercise the complete flow with multiple screens and phones, with and without simulation, and verify LAN and Render-compatible operation.
+- Extend `server.js` with server-authoritative shared rules, moment deadlines, legal move voting, seeded tie resolution and simulated voters.
+- Keep existing win/lose rooms and phone data boundaries intact; test isolation, deadlines, repeated and stale votes, ties and empty votes.
+
+### ✓ Step 5: Connect booth screens and phones
+Visitors can vote on moves from phones while the screen animates the selected move.
+
+- Extend `index.html` and `phone.html` for interactive rooms, QR access, moment status, simulated crowds and round results.
+- Exercise both booth variants and solo play, including reconnects, reduced motion, unavailable stats and Render practice-only behavior.

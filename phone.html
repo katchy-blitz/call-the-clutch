@@ -15,10 +15,12 @@
     p{margin:10px 0}
     .dim{color:var(--dim)}
     #room{font:700 1.15rem ui-monospace,monospace;letter-spacing:.16em;color:var(--cyan)}
-    .calls{display:grid;gap:12px;margin:24px 0}
+    .calls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:24px 0}
     button{min-height:64px;border:2px solid currentColor;background:#131a3d;color:var(--fg);font:800 1.35rem system-ui,sans-serif;cursor:pointer}
     #win{color:var(--gold);background:#4a3a0a}
     #lose{color:var(--red);background:#4a0f22}
+    .move-vote{color:var(--cyan);font-size:clamp(1rem,5vw,1.3rem)}
+    .move-vote small{display:block;color:var(--dim);font-size:.72rem;font-weight:500;margin-top:5px}
     button:disabled{opacity:.42;cursor:default}
     button:focus-visible{outline:3px solid var(--cyan);outline-offset:3px}
     #status{min-height:3.1em;font-size:1.1rem}
@@ -27,10 +29,10 @@
 <body>
   <main>
     <p class="dim">CALL THE CLUTCH</p>
-    <h1>Booth vs You</h1>
+    <h1 id="game-title">Booth vs You</h1>
     <p id="room"></p>
-    <h2>Will the lone player win?</h2>
-    <div class="calls">
+    <h2 id="prompt">Will the lone player win?</h2>
+    <div class="calls" id="calls">
       <button id="win" type="button">They win</button>
       <button id="lose" type="button">They lose</button>
     </div>
@@ -40,7 +42,10 @@
   <script>
     const roomCode = (new URLSearchParams(location.search).get("room") || "").toUpperCase();
     const roomLabel = document.getElementById("room"), status = document.getElementById("status"), roundLabel = document.getElementById("round");
-    const buttons = [document.getElementById("win"),document.getElementById("lose")];
+    const title = document.getElementById("game-title"), prompt = document.getElementById("prompt"), calls = document.getElementById("calls");
+    const classicCalls = calls.innerHTML;
+    let buttons = Array.from(calls.querySelectorAll("button")), currentMode = "classic", currentRoundNumber = 0, currentMomentNumber = 0;
+    const moveNames = {peek:["Peek","Take a risky shot"],hold:["Hold","Stay quiet, spend time"],sprint:["Sprint","Move fast, make noise"],decoy:["Decoy","Draw one enemy away"],plant:["Plant","Set the bomb"],defuse:["Defuse","Switch off the bomb"]};
     const makeVoterId = () => typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `voter-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
     const voterId = (() => {
       try {
@@ -50,14 +55,46 @@
       } catch (error) { return makeVoterId(); }
     })();
     let checking = false, submitting = false, expired = false, nextPoll;
+    buttons.forEach(button => button.disabled = true);
     if (!/^[A-Z2-9]{6}$/.test(roomCode)) {
       status.textContent = "This room code is not valid. Scan the booth QR code again.";
       buttons.forEach(button => button.disabled = true);
     } else {
       roomLabel.textContent = `ROOM ${roomCode}`;
+      wireClassicButtons();
+      refresh();
+    }
+    function wireClassicButtons() {
+      buttons = Array.from(calls.querySelectorAll("button"));
       buttons[0].onclick = () => vote(0);
       buttons[1].onclick = () => vote(1);
-      refresh();
+    }
+    function updateMode(data) {
+      if (data.mode === "clutch") {
+        currentMode = "clutch"; currentRoundNumber = data.roundNumber; currentMomentNumber = data.momentNumber;
+        title.textContent = "Be the Clutch"; prompt.textContent = "Choose the lone player's next move";
+        const legal = data.phase === "voting" ? data.availableChoices || [] : [];
+        const signature = legal.join("|");
+        if (calls.dataset.mode !== "clutch" || calls.dataset.choices !== signature) {
+          calls.dataset.mode = "clutch"; calls.dataset.choices = signature;
+          calls.innerHTML = legal.map(choice => {
+            const info = moveNames[choice] || [choice,"Choose this move"];
+            return `<button class="move-vote" type="button" data-choice="${choice}">${info[0]}<small>${info[1]}</small></button>`;
+          }).join("");
+          buttons = Array.from(calls.querySelectorAll("button"));
+          buttons.forEach(button => button.onclick = () => vote(button.dataset.choice));
+        }
+        roundLabel.textContent = `Level ${data.roundNumber} · Moment ${data.momentNumber}`;
+      } else {
+        if (currentMode === "clutch") { calls.innerHTML = classicCalls; calls.dataset.mode = "classic"; wireClassicButtons(); }
+        currentMode = "classic"; currentRoundNumber = data.roundNumber; currentMomentNumber = 0;
+        title.textContent = "Booth vs You"; prompt.textContent = "Will the lone player win?";
+        roundLabel.textContent = `Round ${data.roundNumber}`;
+      }
+    }
+    function personalMoveStatus(vote) {
+      const name = moveNames[vote.choice]?.[0] || vote.choice;
+      return vote.played ? `Your ${name} vote played.` : `The crowd chose another move instead of ${name}.`;
     }
     async function refresh() {
       if (checking || !/^[A-Z2-9]{6}$/.test(roomCode)) return;
@@ -67,9 +104,15 @@
         if (response.status === 404) { expired = true; status.textContent = "This room has ended. Scan a new booth code."; buttons.forEach(button => button.disabled = true); return; }
         if (!response.ok) throw new Error("Room status unavailable");
         const data = await response.json();
-        roundLabel.textContent = `Round ${data.roundNumber}`;
+        updateMode(data);
         buttons.forEach(button => button.disabled = submitting || data.phase !== "voting" || data.hasVoted);
-        if (data.phase === "voting") status.textContent = data.hasVoted ? `Vote locked in. ${data.secondsLeft}s left — watch the screen.` : `Voting closes in ${data.secondsLeft}s.`;
+        if (data.mode === "clutch") {
+          if (data.phase === "voting") status.textContent = data.hasVoted ? `Vote locked. ${personalMoveStatus({choice:data.choice,played:data.played})} ${data.secondsLeft}s left.` : data.lastVote ? `${personalMoveStatus(data.lastVote)} Vote on moment ${data.momentNumber}.` : `Voting closes in ${data.secondsLeft}s.`;
+          else if (data.phase === "animation") status.textContent = data.hasVoted ? personalMoveStatus({choice:data.choice,played:data.played}) : "The crowd's move is resolving on the big screen.";
+          else if (data.phase === "level-done") status.textContent = data.lastVote ? `Level complete. ${personalMoveStatus(data.lastVote)}` : "Level complete. Watch the screen for the next level.";
+          else if (data.phase === "done") status.textContent = data.lastVote ? `The booth run is over. ${personalMoveStatus(data.lastVote)}` : "The booth run is complete.";
+          else status.textContent = "Waiting for the next move.";
+        } else if (data.phase === "voting") status.textContent = data.hasVoted ? `Vote locked in. ${data.secondsLeft}s left — watch the screen.` : `Voting closes in ${data.secondsLeft}s.`;
         else if (data.phase === "split") status.textContent = "The crowd has voted. Watch the big screen for the replay.";
         else if (data.correct === true) status.textContent = "You called it right! The lone player won.";
         else if (data.correct === false) status.textContent = "Not this time. The lone player did not win.";
@@ -85,9 +128,11 @@
       if (submitting) return;
       submitting = true; buttons.forEach(button => button.disabled = true); status.textContent = "Sending your vote...";
       try {
-        const response = await fetch(`/api/rooms/${roomCode}/votes`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({voterId,choice})});
-        if (response.status === 409) status.textContent = "This phone has already voted in this round.";
-        else if (response.status === 410) status.textContent = "Voting has closed for this round.";
+        const payload = {voterId,choice};
+        if (currentMode === "clutch") { payload.roundNumber = currentRoundNumber; payload.momentNumber = currentMomentNumber; }
+        const response = await fetch(`/api/rooms/${roomCode}/votes`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+        if (response.status === 409) status.textContent = currentMode === "clutch" ? "This move vote is stale or already locked." : "This phone has already voted in this round.";
+        else if (response.status === 410) status.textContent = currentMode === "clutch" ? "Voting has closed for this moment." : "Voting has closed for this round.";
         else if (!response.ok) throw new Error("Vote was not accepted");
         else status.textContent = "Vote recorded. Watch the big screen for the result.";
       } catch (error) {

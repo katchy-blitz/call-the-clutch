@@ -4,10 +4,11 @@
   "private": true,
   "scripts": {
     "start": "node server.js",
+    "make-stats": "node make-stats.js",
     "test": "node --test"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.15"
   },
   "dependencies": {
     "qrcode": "^1.5.4"

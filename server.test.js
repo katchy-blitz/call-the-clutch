@@ -6,6 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const vm = require("node:vm");
 const PRACTICE_ROUNDS = require("./practice-rounds");
+const CLUTCH_ENGINE = require("./clutch-engine");
 const {createBoothServer,loadRounds} = require("./server");
 
 async function listen(t,options) {
@@ -23,8 +24,9 @@ async function jsonRequest(base,path,init={}) {
   return {response,body:await response.json()};
 }
 
-async function createRoom(base) {
-  const {response,body} = await jsonRequest(base,"/api/rooms",{method:"POST"});
+async function createRoom(base,gameType=null) {
+  const init = gameType ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({gameType})} : {method:"POST"};
+  const {response,body} = await jsonRequest(base,"/api/rooms",init);
   assert.equal(response.status,201);
   assert.match(body.roomCode,/^[A-Z2-9]{6}$/);
   return body;
@@ -51,10 +53,29 @@ test("standalone game script parses and shared practice rounds remain available"
   const inline = html.match(/<script>([\s\S]*?)<\/script>/);
   assert.ok(inline);
   assert.doesNotThrow(() => new vm.Script(inline[1]));
-  const phone = fs.readFileSync(path.join(__dirname,"phone.html"),"utf8").match(/<script>([\s\S]*?)<\/script>/);
+  const phoneHtml = fs.readFileSync(path.join(__dirname,"phone.html"),"utf8");
+  const phone = phoneHtml.match(/<script>([\s\S]*?)<\/script>/);
   assert.ok(phone);
   assert.doesNotThrow(() => new vm.Script(phone[1]));
   assert.equal(PRACTICE_ROUNDS.length,10);
+  assert.match(html,/src="clutch-engine\.js"/);
+  assert.match(html,/id="start-clutch"/);
+  assert.match(html,/id="start-guess"/);
+  assert.match(html,/id="booth-start"/);
+  assert.match(html,/id="start-classic-booth"/);
+  assert.match(html,/id="start-clutch-booth"/);
+  assert.match(html,/id="simulate-crowd"/);
+  for (const move of ["Peek","Hold","Sprint","Decoy","Plant","Defuse"]) assert.ok(html.includes(move),`missing ${move} move guidance`);
+  for (const meter of ["Time left","Health","Noise"]) assert.ok(html.includes(meter),`missing ${meter} meter`);
+  assert.match(html,/Quiet moves hide your intent; loud moves can draw enemy fire/);
+  assert.match(html,/Hold is selected automatically/);
+  assert.match(html,/Pros win this situation/);
+  assert.match(html,/rare situation/);
+  assert.match(html,/Professional stats unavailable/);
+  assert.match(phoneHtml,/availableChoices/);
+  assert.match(phoneHtml,/payload\.roundNumber/);
+  assert.match(phoneHtml,/payload\.momentNumber/);
+  assert.match(phoneHtml,/personalMoveStatus/);
 });
 
 test("round generator writes only to an external output folder",() => {
@@ -100,6 +121,13 @@ test("rooms isolate votes and phone routes never return round data",async t => {
   assert.equal(phonePage.status,200);
   assert.equal((await phonePage.text()).includes(privateRound.privateMarker),false);
   assert.equal((await fetch(base+"/practice-rounds.js")).status,200);
+  assert.equal((await fetch(base+"/clutch-engine.js")).status,200);
+  const statsResponse = await fetch(base+"/stats.json");
+  assert.equal(statsResponse.status,200);
+  const statsBody = await statsResponse.json();
+  assert.equal(statsBody.version,1);
+  assert.ok(Array.isArray(statsBody.situations));
+  assert.ok(statsBody.situations.every(item => Object.keys(item).sort().join(",") === "cases,enemies,planted,side,timeBucket,wins"));
   for (const route of ["/real-rounds.json","/real-rounds.js","/server.js","/package.json","/.gitignore"]) {
     const response = await fetch(base+route);
     assert.equal(response.status,404,route);
@@ -166,4 +194,108 @@ test("simulated voters require the room screen token and count toward the split"
   assert.equal(screen.body.percentages.win+screen.body.percentages.lose,100);
   const late = await jsonRequest(base,route,{method:"POST",headers,body:payload});
   assert.equal(late.response.status,410);
+});
+
+test("clutch rooms isolate moment votes, resolve ties from the server seed, and keep phone state private",async t => {
+  let time = 12000;
+  const privateMarkerRound = {...PRACTICE_ROUNDS[0],privateMarker:"private-clutch-round"};
+  const base = await listen(t,{env:{NODE_ENV:"test",PUBLIC_BASE_URL:"https://booth.example"},rounds:[privateMarkerRound],practiceRounds:PRACTICE_ROUNDS,now:()=>time,voteMs:1000,clutchAnimationMs:200,seedForRound:()=>98765,choosePracticeRound:()=>PRACTICE_ROUNDS[0]});
+  const invalidType = await jsonRequest(base,"/api/rooms",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({gameType:"unknown"})});
+  assert.equal(invalidType.response.status,400);
+  const first = await createRoom(base,"clutch"), second = await createRoom(base,"clutch");
+  assert.equal(first.gameType,"clutch");
+  assert.notEqual(first.roomCode,second.roomCode);
+  const screenPath = room => `/api/rooms/${room.roomCode}/screen`;
+  const screen = room => jsonRequest(base,screenPath(room),{headers:{"x-room-screen-token":room.screenToken}});
+  const firstBefore = await screen(first), secondBefore = await screen(second);
+  assert.equal(firstBefore.body.phase,"voting");
+  assert.equal(firstBefore.body.roundNumber,1);
+  assert.equal(firstBefore.body.momentNumber,1);
+  assert.ok(firstBefore.body.availableChoices.includes("hold"));
+  assert.deepEqual(firstBefore.body.availableChoices,CLUTCH_ENGINE.getLegalMoves(firstBefore.body.state));
+  assert.equal(Object.hasOwn(firstBefore.body.state,"rngState"),false);
+  assert.equal(JSON.stringify(firstBefore.body).includes(privateMarkerRound.privateMarker),false);
+  const noToken = await jsonRequest(base,screenPath(first));
+  assert.equal(noToken.response.status,401);
+
+  const voterA = "11111111-1111-4111-8111-111111111111", voterB = "22222222-2222-4222-8222-222222222222";
+  const phonePath = room => `/api/rooms/${room.roomCode}/phone?voterId=${voterA}`;
+  const phone = await jsonRequest(base,phonePath(first));
+  assert.equal(phone.body.mode,"clutch");
+  assert.equal(phone.body.hasVoted,false);
+  assert.equal(JSON.stringify(phone.body).includes(privateMarkerRound.privateMarker),false);
+  for (const privateField of ["round","state","scene","answer","units","positions","rngState"]) assert.equal(Object.hasOwn(phone.body,privateField),false,privateField);
+
+  const choices = ["peek","hold"];
+  const vote = (room,voterId,choice,roundNumber=1,momentNumber=1) => jsonRequest(base,`/api/rooms/${room.roomCode}/votes`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({voterId,roundNumber,momentNumber,choice})});
+  assert.equal((await vote(first,voterA,choices[0])).response.status,201);
+  assert.equal((await screen(second)).body.voteCount,0);
+  assert.equal((await vote(first,voterA,choices[0])).response.status,409);
+  assert.equal((await vote(first,voterB,"not-a-move")).response.status,400);
+  assert.equal((await vote(first,"33333333-3333-4333-8333-333333333333",choices[0],0,0)).response.status,409);
+  assert.equal((await vote(first,"44444444-4444-4444-8444-444444444444",choices[1])).response.status,201);
+  assert.equal((await vote(second,voterB,choices[1])).response.status,201);
+  assert.equal((await vote(second,voterA,choices[0])).response.status,201);
+
+  const afterVote = await screen(first), isolated = await screen(second);
+  assert.equal(afterVote.body.voteCount,2);
+  assert.equal(isolated.body.voteCount,2);
+  time += 1000;
+  const firstAnimation = await screen(first), secondAnimation = await screen(second);
+  assert.equal(firstAnimation.body.phase,"animation");
+  assert.equal(firstAnimation.body.selectedMove,secondAnimation.body.selectedMove);
+  assert.ok(choices.includes(firstAnimation.body.selectedMove));
+  const phoneDuringAnimation = await jsonRequest(base,phonePath(first));
+  assert.equal(phoneDuringAnimation.body.phase,"animation");
+  assert.equal(phoneDuringAnimation.body.hasVoted,true);
+  assert.equal(phoneDuringAnimation.body.choice,"peek");
+  assert.equal(typeof phoneDuringAnimation.body.played,"boolean");
+  for (const privateField of ["round","state","scene","answer","units","positions","events","selectedMove"]) assert.equal(Object.hasOwn(phoneDuringAnimation.body,privateField),false,privateField);
+  assert.equal((await vote(first,"55555555-5555-4555-8555-555555555555",choices[0])).response.status,410);
+
+  time += 200;
+  const nextMoment = await screen(first);
+  assert.equal(nextMoment.body.phase,"voting");
+  assert.equal(nextMoment.body.momentNumber,2);
+  assert.equal(nextMoment.body.voteCount,0);
+  const phoneNextMoment = await jsonRequest(base,phonePath(first));
+  assert.equal(phoneNextMoment.body.hasVoted,false);
+  assert.equal(phoneNextMoment.body.lastVote.momentNumber,1);
+  assert.equal(typeof phoneNextMoment.body.lastVote.played,"boolean");
+  assert.equal((await vote(first,"66666666-6666-4666-8666-666666666666",choices[0],1,1)).response.status,409);
+});
+
+test("clutch simulation uses legal moves, empty moments default to Hold, and levels advance only after results",async t => {
+  let time = 18000;
+  const base = await listen(t,{env:{NODE_ENV:"test"},practiceRounds:PRACTICE_ROUNDS,now:()=>time,voteMs:1000,clutchAnimationMs:100,seedForRound:()=>13579,choosePracticeRound:()=>PRACTICE_ROUNDS[0]});
+  const room = await createRoom(base,"clutch"), screenPath = `/api/rooms/${room.roomCode}/screen`;
+  const headers = {"x-room-screen-token":room.screenToken}, screen = () => jsonRequest(base,screenPath,{headers});
+  const simulatePath = `/api/rooms/${room.roomCode}/simulate`, payload = JSON.stringify({count:20});
+  assert.equal((await jsonRequest(base,simulatePath,{method:"POST",headers:{"Content-Type":"application/json"},body:payload})).response.status,401);
+  const simulated = await jsonRequest(base,simulatePath,{method:"POST",headers:{...headers,"Content-Type":"application/json"},body:payload});
+  assert.equal(simulated.response.status,201);
+  assert.equal(simulated.body.voteCount,20);
+  const choices = (await screen()).body.availableChoices;
+  time += 1000;
+  const resolvedSimulation = await screen();
+  assert.ok(choices.includes(resolvedSimulation.body.selectedMove));
+  assert.equal(resolvedSimulation.body.voteCount,20);
+
+  for (let moment=1;moment<3;moment++) {
+    time += 100;
+    const voting = await screen();
+    assert.equal(voting.body.phase,"voting");
+    time += 1000;
+    const emptyResult = await screen();
+    assert.equal(emptyResult.body.phase,"animation");
+    assert.equal(emptyResult.body.selectedMove,"hold");
+  }
+  time += 100;
+  const levelResult = await screen();
+  assert.equal(levelResult.body.phase,"level-done");
+  assert.equal(levelResult.body.roundScore.won,false);
+  const next = await jsonRequest(base,`/api/rooms/${room.roomCode}/next`,{method:"POST",headers});
+  assert.equal(next.response.status,200);
+  assert.equal(next.body.roundNumber,2);
+  assert.equal((await screen()).body.phase,"voting");
 });

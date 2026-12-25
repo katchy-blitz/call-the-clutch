@@ -57,8 +57,34 @@ input{font:700 1.4rem var(--disp);width:6ch;text-align:center;text-transform:upp
 .booth-count{font:600 1rem var(--disp);color:var(--dim)}
 .booth-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}
 button:disabled{opacity:.55;cursor:wait}
+.mode-main{width:min(100%,620px)}
+.mode-main button{width:100%;min-height:86px;font-size:clamp(1.7rem,5vw,2.4rem);box-shadow:0 0 34px rgba(255,210,63,.22)}
+.mode-main small{display:block;font:600 .85rem var(--body);text-transform:none;margin-top:4px}
+.mode-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;width:min(100%,620px)}
+.mode-options button{font-size:1.05rem;padding:12px}
+.mode-rules{width:min(100%,760px);border-top:1px solid #2a3266;padding-top:16px}
+.mode-rules summary{cursor:pointer;color:var(--cyan);font:700 1rem var(--disp);text-transform:uppercase}
+.clutch-panel{width:min(100%,760px);padding:10px 12px;background:rgba(7,10,26,.88);border:1px solid #2a3266}
+.clutch-meters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:8px;text-align:left}
+.clutch-meter{font:700 .95rem var(--disp);text-transform:uppercase;color:var(--dim)}
+.clutch-meter b{float:right;color:var(--fg);font-variant-numeric:tabular-nums}
+.meter-track{height:9px;margin-top:4px;background:#1c2450;overflow:hidden}
+.meter-track i{display:block;height:100%;background:var(--cyan);transition:width .2s ease}
+.clutch-meter.health .meter-track i{background:var(--gold)}
+.clutch-meter.noise .meter-track i{background:var(--red)}
+.clutch-clock{margin:8px auto;width:min(100%,380px)}
+.move-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px;width:100%}
+.move-choice{padding:10px 8px;font-size:1.08rem;line-height:1.1}
+.move-choice small{display:block;margin-top:4px;font:400 .72rem/1.2 var(--body);text-transform:none;color:var(--dim)}
+.move-choice:disabled{filter:saturate(.35)}
+.clutch-tip{display:flex;align-items:center;justify-content:center;gap:8px;color:var(--gold);font-size:.85rem}
+.clutch-tip button{font-size:.8rem;padding:5px 10px}
+.clutch-note{color:var(--dim);font-size:.82rem}
+details.mode-rules{color:var(--dim);text-align:left}
+details.mode-rules ul{margin:8px auto;padding-left:22px;max-width:60ch}
 @media(prefers-reduced-motion:reduce){#flash span{animation-duration:.01s;animation-fill-mode:none}}
 @media(max-width:640px){.booth-panel{gap:10px;padding:8px}.booth-panel img{width:96px}.booth-info{text-align:center}.booth-actions{justify-content:center}.booth-actions button{font-size:1rem;padding:10px 12px}}
+@media(max-width:520px){.clutch-panel{padding:8px}.clutch-meters{gap:6px}.clutch-meter{font-size:.75rem}.meter-track{height:7px}.move-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.move-choice{font-size:1rem;padding:9px 5px}}
 </style>
 <div id="stage">
   <canvas id="arena" role="img" aria-label="Arena seen from above and behind"></canvas>
@@ -69,6 +95,7 @@ button:disabled{opacity:.55;cursor:wait}
   <div id="bottom"></div>
 </div>
 <script src="practice-rounds.js"></script>
+<script src="clutch-engine.js"></script>
 <script>
 // units: [team, startX, startY, endX, endY, knockedOut]. hero: the team with one player left.
 // answer: 0 = lone player wins, 1 = loses. kills: [killerIndex, victimIndex, when 0..1]
@@ -84,6 +111,10 @@ const ROUNDS = window.PRACTICE_ROUNDS;
 const $ = id => document.getElementById(id), top_ = $("top"), bottom = $("bottom"), flash = $("flash"), cv = $("arena"), g = cv.getContext("2d");
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 let deck = null, n, score, streak, board = [], scene = ROUNDS[0], mode = "home", t0 = 0, idle, W, H, fired, booth = null;
+const clutchEngine = window.ClutchEngine;
+const clutchConfig = clutchEngine && clutchEngine.CLUTCH_DIFFICULTY_CONFIG;
+let clutchState = null, clutchAnimation = null, clutchLevel = 1, clutchRunScore = 0, clutchStreak = 0, clutchRoundScore = null, clutchDeadline = 0, clutchTipDismissed = false;
+let clutchStatsPromise = null;
 try { board = JSON.parse(localStorage.getItem("ctc-board")) || []; } catch (e) {}
 
 /* sound */
@@ -98,8 +129,8 @@ function tone(f, dur, type="sine", vol=.2, to=f, delay=0) {
 let secsLeft = 99;
 (function heart() {
   const hot = secsLeft <= 5, gap = hot ? 230 + Math.max(0, secsLeft) * 80 : 1100;
-  if (mode === "call") { tone(62,.16,"sine",hot?.8:.45,40); tone(55,.18,"sine",hot?.55:.3,38,hot?.13:.22); }
-  setTimeout(heart, mode === "call" ? gap : 200);
+  if (mode === "call" || mode === "clutch-decision") { tone(62,.16,"sine",hot?.8:.45,40); tone(55,.18,"sine",hot?.55:.3,38,hot?.13:.22); }
+  setTimeout(heart, mode === "call" || mode === "clutch-decision" ? gap : 200);
 })();
 $("mute").onclick = () => { muted = !muted; $("mute").textContent = muted ? "Sound off" : "Sound on"; };
 
@@ -192,6 +223,8 @@ function draw(now) {
   bg.addColorStop(0,"#17235c"); bg.addColorStop(1,"#070a1a"); g.fillStyle = bg; g.fillRect(0,0,W,H);
   for (let x=-10; x<=110; x+=10) line(P(x,-8), P(x,78), "rgba(55,230,255,.17)");
   for (let y=-8; y<=78; y+=8.6) line(P(-10,y), P(110,y), "rgba(55,230,255,.17)");
+  if (mode.startsWith("booth-clutch-")) { drawBoothClutchFrame(now); return; }
+  if (mode.startsWith("clutch-")) { drawClutchFrame(now); return; }
   const r = scene, el = (now - t0)/1000;
   let blind = false;
   if (mode === "call") {
@@ -267,33 +300,263 @@ function draw(now) {
     if (prog >= 1 && mode === "replay") verdict();
   }
 }
+function drawClutchFrame(now) {
+  if (!clutchState) return;
+  if (mode === "clutch-decision") {
+    secsLeft = Math.max(0,(clutchDeadline-now)/1000);
+    const timer = $("clutch-decision-timer");
+    if (timer) {
+      timer.classList.toggle("hot",secsLeft <= 2);
+      timer.querySelector("i").style.width = `${secsLeft/clutchConfig.decisionSeconds*100}%`;
+      timer.querySelector("span").textContent = `${Math.ceil(secsLeft)}s`;
+    }
+    if (!secsLeft) chooseClutchMove("hold",true);
+  } else if (mode === "clutch-animation" && clutchAnimation && now-clutchAnimation.started >= clutchAnimation.duration*1000) {
+    finishClutchAnimation();
+  }
+  drawClutchArena(now);
+}
+function drawClutchArena(now,state=clutchState,animationState=clutchAnimation,animate=mode === "clutch-animation") {
+  if (!state) return;
+  const animation = animate ? animationState : null;
+  const before = animation ? animation.before : state;
+  const events = animation ? animation.events : [];
+  const progress = animation ? Math.min(1,Math.max(0,(now-animation.started)/(animation.duration*1000))) : 1;
+  const interpolate = (from,to) => [from[0]+(to[0]-from[0])*progress,from[1]+(to[1]-from[1])*progress];
+  const heroPosition = interpolate(before.hero.position,state.hero.position);
+  const actors = [{id:"hero",me:true,position:heroPosition,status:state.health ? "active" : "down",hidden:false}];
+  const decoyEvent = events.find(event => event.type === "decoy");
+  for (const enemy of state.enemies) {
+    if (enemy.hidden) continue;
+    if (enemy.status === "distracted" && !decoyEvent) continue;
+    const old = before.enemies.find(item => item.id === enemy.id) || enemy;
+    let position = interpolate(old.position,enemy.position);
+    if (enemy.status === "distracted" && decoyEvent) {
+      const direction = decoyEvent.from[0] < 50 ? -1 : 1;
+      position = [decoyEvent.from[0]+direction*24*progress,decoyEvent.from[1]-12*progress];
+    }
+    actors.push({id:enemy.id,me:false,position,status:enemy.status,hidden:false,oldStatus:old.status});
+  }
+  actors.sort((a,b) => a.position[1]-b.position[1]);
+  const muzzles = {};
+  for (const actor of actors) {
+    const enemy = state.enemies.find(item => item.id === actor.id);
+    const down = actor.me
+      ? (state.health ? 0 : 1)
+      : actor.status === "eliminated" ? (animation && actor.oldStatus === "active" ? progress : 1) : 0;
+    const aim = actor.me && events.some(event => event.type === "aim") ? Math.max(0,1-progress/.55) : 0;
+    const hit = actor.me && events.some(event => event.type === "hit" && event.target === "hero") && progress < .55 ? 1-progress/.55 : 0;
+    const walk = animation && ((animation.move === "sprint" && actor.me) || actor.status === "distracted") ? 1-progress : 0;
+    const base = P(actor.position[0],actor.position[1]);
+    muzzles[actor.id] = drawRobot(base,actor.me,actor.position[0] < 50 ? 1 : -1,{walk,aim,hit,down,clock:now/1000});
+    const color = actor.me ? "#ffd23f" : actor.status === "eliminated" ? "#8b91a2" : "#ff4d5e";
+    if (actor.status === "active" && !animation) ring(actor.position[0],actor.position[1],actor.me?5.8:3.6,color,2,actor.me?"rgba(255,210,63,.12)":null);
+    label(actor.me ? "LONE PLAYER" : actor.status === "eliminated" ? "POWERED DOWN" : "ENEMY",P(actor.position[0],actor.position[1],actor.me?16:13),color,Math.max(10,base[2]*(actor.me?2.8:2.2)));
+  }
 
+  const siteColor = state.planted ? "#ff4d5e" : "#37e6ff";
+  ring(50,50,5.5,siteColor,2,state.planted?"rgba(255,77,94,.12)":"rgba(55,230,255,.1)");
+  label(state.planted ? "BOMB" : "SITE",P(50,50,-7),"#fff",Math.max(10,P(50,50)[2]*2.1));
+  if (animation) {
+    for (const event of events) {
+      if (event.type === "shot" && progress < .36 && muzzles.hero) {
+        const target = P(event.to[0],event.to[1],5), alpha = Math.max(0,1-progress/.36);
+        g.save(); g.globalAlpha = alpha; g.shadowColor = "#fff3a0"; g.shadowBlur = 14;
+        line(muzzles.hero,target,event.hit?"#fff5b0":"#ffd85b",5); line(muzzles.hero,target,"#fff",2);
+        g.beginPath(); g.arc(muzzles.hero[0],muzzles.hero[1],4+alpha*4,0,7); g.fillStyle = "#fff"; g.fill(); g.restore();
+      } else if (event.type === "enemy-fire" && progress < .3) {
+        const from = P(event.position[0],event.position[1],5), to = P(heroPosition[0],heroPosition[1],5);
+        g.save(); g.globalAlpha = 1-progress/.3; g.shadowColor = "#ff4d5e"; g.shadowBlur = 10;
+        line(from,to,"#ff7180",3); g.restore();
+      } else if (event.type === "decoy") {
+        ring(event.from[0],event.from[1],3+progress*15,`rgba(255,210,63,${1-progress})`,2);
+      }
+    }
+  }
+  if (state.enemies.some(enemy => enemy.hidden)) label("ENEMIES HIDDEN · TRUST YOUR READ",[W/2,H*.28],"#9aa3d4",Math.max(11,Math.min(18,W/34)));
+}
+function drawBoothClutchFrame(now) {
+  if (!booth || !booth.clutchState) return;
+  const animation = booth.clutchAnimation;
+  if (animation && booth.phase !== "animation" && now-animation.started >= animation.duration*1000) booth.clutchAnimation = null;
+  drawClutchArena(now,booth.clutchState,booth.clutchAnimation,booth.phase === "animation");
+}
 /* screens */
 const shout = (text, color) => { flash.innerHTML = `<span style="color:var(--${color})">${text}</span>`; };
 const boardHtml = () => board.length ? "<ol>" + board.map((r,i) => `<li><span>${i+1}. ${String(r.name).replace(/[<>&]/g,"")}</span><span>${+r.score}</span></li>`).join("") + "</ol>" : "";
 function home() {
-  clearTimeout(idle); if (booth) clearTimeout(booth.pollTimer); booth = null; deck = null; mode = "home"; scene = ROUNDS[0]; flash.innerHTML = "";
+  clearTimeout(idle); if (booth) clearTimeout(booth.pollTimer); booth = null; deck = null; clutchState = null; clutchAnimation = null; mode = "home"; scene = ROUNDS[0]; flash.innerHTML = "";
   top_.innerHTML = ""; bottom.innerHTML = "";
   const rules = $("rules"); rules.hidden = false; rules.scrollTop = 0;
   rules.innerHTML = `<div class="wrap"><h1>Call the <em>clutch</em></h1><p>One player left. A whole team against them. Can they pull it off?</p>
-    <div class="cols"><div><h3>Rules</h3><ul>
-      <li>Look at the arena. <b style="color:var(--gold)">Gold</b> is the lone player, <b style="color:var(--red)">red</b> are enemies.</li>
-      <li>Pick <b>They win</b> or <b>They lose</b> before the timer ends.</li>
-      <li>5 levels. Each one gives you less time and tougher odds.</li>
-      <li>On levels 4 and 5 the enemies vanish after a few seconds.</li>
-      <li>Higher levels, faster answers and streaks score more.</li></ul></div>
+    <div class="mode-main"><button class="go" id="start-clutch">Be the Clutch<small>Take control of the lone player</small></button></div>
+    <div class="mode-options"><button id="start-guess">Guess the Clutch</button>${location.protocol === "file:" ? "" : `<button id="booth-start">Booth vs You</button>`}</div>
+    <div class="cols"><div><h3>Be the Clutch · Rules</h3><ul>
+      <li>Choose <b>Peek</b>, <b>Hold</b>, <b>Sprint</b>, or your once-per-round <b>Decoy</b>.</li>
+      <li>At the bomb, <b>Plant</b> or <b>Defuse</b> to finish the objective.</li>
+      <li>Watch <b>Time left</b>, <b>Health</b>, and <b>Noise</b> as each six-second decision resolves.</li></ul></div>
     <div><h3>Hints</h3><ul>
-      <li>Read who set the bomb. It changes everything.</li>
-      <li>If the <b>enemy</b> set it, beating them is not enough. The lone player must also switch it off.</li>
-      <li>If the <b>lone player's</b> team set it, time is on their side.</li>
-      <li>Check the distances: who can reach the bomb in time?</li></ul></div></div>
-    <div class="row"><button class="go" id="start">Play</button>${location.protocol === "file:" ? "" : `<button id="booth-start">Booth vs You</button>`}</div>${boardHtml()}</div>`;
-  $("start").onclick = () => {
-    try { ac = ac || new AudioContext(); ac.resume(); } catch (e) {}
-    rules.hidden = true; deck = makeDeck(); n = score = streak = 0; round();
-  };
+      <li>Hold to quiet the arena and line up your next shot, but it burns time.</li>
+      <li>Use Decoy when several enemies are closing in; it only works once.</li>
+      <li>Mix quiet and loud moves. Repeating the same move lets enemies read you.</li></ul></div></div>
+    <details class="mode-rules"><summary>Guess the Clutch · How to play</summary><ul>
+      <li>Read the arena and call <b>They win</b> or <b>They lose</b> before the timer ends.</li>
+      <li>Gold marks the lone player; red marks the enemies. Five levels get faster and tougher, with hidden enemies from level 4.</li>
+      <li>Correct calls, quick answers, and streaks earn points.</li></ul></details>${boardHtml()}</div>`;
+  $("start-clutch").onclick = startClutch;
+  $("start-guess").onclick = startGuess;
   const boothStart = $("booth-start");
-  if (boothStart) boothStart.onclick = startBooth;
+  if (boothStart) boothStart.onclick = showBoothOptions;
+}
+function startGuess() {
+  try { ac = ac || new AudioContext(); ac.resume(); } catch (e) {}
+  const rules = $("rules"); rules.hidden = true; deck = makeDeck(); n = score = streak = 0; round();
+}
+function showBoothOptions() {
+  const rules = $("rules"); rules.hidden = false;
+  rules.innerHTML = `<div class="wrap"><h1>Booth <em>vs You</em></h1><p>Choose how the crowd plays this booth.</p>
+    <div class="mode-options"><button id="start-classic-booth">They Win or They Lose<small>Classic crowd call and replay</small></button>
+    <button class="go" id="start-clutch-booth">Be the Clutch · Move Vote<small>Phones choose every move</small></button></div>
+    <div class="row"><button id="booth-back">Back to modes</button></div></div>`;
+  $("start-classic-booth").onclick = startBooth;
+  $("start-clutch-booth").onclick = startClutchBooth;
+  $("booth-back").onclick = home;
+}
+const clutchMoveInfo = {
+  peek:{label:"Peek",hint:"Shoot; noise invites fire."},
+  hold:{label:"Hold",hint:"Quiet down; spend time."},
+  sprint:{label:"Sprint",hint:"Save time; make noise."},
+  decoy:{label:"Decoy",hint:"Draw one enemy away."},
+  plant:{label:"Plant",hint:"Set the bomb."},
+  defuse:{label:"Defuse",hint:"Switch off the bomb."}
+};
+function clutchSeed() {
+  const values = new Uint32Array(1);
+  if (window.crypto && window.crypto.getRandomValues) { window.crypto.getRandomValues(values); return values[0]; }
+  return Math.floor(Math.random()*0xffffffff);
+}
+function loadClutchStats() {
+  if (!clutchStatsPromise) {
+    clutchStatsPromise = fetch(new URL("stats.json",location.href),{cache:"no-store"})
+      .then(response => { if (!response.ok) throw new Error("Stats unavailable"); return response.json(); })
+      .then(stats => stats && stats.version === 1 && Array.isArray(stats.situations) ? stats : null)
+      .catch(() => null);
+  }
+  return clutchStatsPromise;
+}
+function startClutch() {
+  if (!clutchEngine || !clutchConfig) {
+    $("rules").hidden = true; top_.innerHTML = "<h2>Be the Clutch unavailable</h2><p>The shared rules could not load.</p>";
+    bottom.innerHTML = `<button class="go" id="clutch-back">Back</button>`; $("clutch-back").onclick = home; return;
+  }
+  try { ac = ac || new AudioContext(); ac.resume(); } catch (e) {}
+  loadClutchStats();
+  $("rules").hidden = true; clutchLevel = 1; clutchRunScore = 0; clutchStreak = 0; clutchTipDismissed = false;
+  startClutchRound();
+}
+function startClutchRound() {
+  const scenario = ROUNDS[Math.random()*ROUNDS.length|0];
+  clutchState = clutchEngine.createRound({level:clutchLevel,seed:clutchSeed(),scenario});
+  clutchAnimation = null; clutchRoundScore = null;
+  beginClutchDecision();
+}
+function clutchMeta() {
+  return `<div class="meta clutch-meta"><span>Level ${clutchLevel}/5</span><span>Moment ${clutchState.moment+1}/${clutchState.maxMoments}</span><span>Streak <b>${clutchStreak}</b></span></div>`;
+}
+function clutchMeters(state=clutchState) {
+  const meters = [
+    {name:"Time left",value:state.secondsLeft,max:state.maxSeconds,className:"time"},
+    {name:"Health",value:state.health,max:state.maxHealth,className:"health"},
+    {name:"Noise",value:state.noise,max:clutchConfig.maxNoise,className:"noise"}
+  ];
+  return `<div class="clutch-meters">${meters.map(meter => {
+    const percent = Math.max(0,Math.min(100,meter.value/meter.max*100));
+    const value = meter.className === "time" ? `${Math.ceil(meter.value)}s` : `${Math.round(meter.value)}%`;
+    return `<div class="clutch-meter ${meter.className}" role="meter" aria-label="${meter.name}" aria-valuemin="0" aria-valuemax="${meter.max}" aria-valuenow="${Math.round(meter.value)}"><span>${meter.name}</span><b>${value}</b><div class="meter-track"><i style="width:${percent}%"></i></div></div>`;
+  }).join("")}</div>`;
+}
+function beginClutchDecision() {
+  if (clutchState.complete) { finishClutchRound(); return; }
+  clutchAnimation = null; mode = "clutch-decision"; secsLeft = clutchConfig.decisionSeconds;
+  clutchDeadline = performance.now()+clutchConfig.decisionSeconds*1000;
+  renderClutchDecision();
+}
+function renderClutchDecision() {
+  const state = clutchState, legal = clutchEngine.getLegalMoves(state);
+  const active = state.enemies.filter(enemy => enemy.status === "active").length;
+  const buttons = ["peek","hold","sprint","decoy"];
+  if (state.atBomb && !state.objectiveComplete) buttons.push(state.planted ? "defuse" : "plant");
+  top_.innerHTML = `${clutchMeta()}<h2>Choose your move</h2><p>Moment ${state.moment+1} of ${state.maxMoments} · ${active} enemy${active === 1 ? "" : "ies"} active</p>`;
+  const tip = clutchLevel === 1 && state.moment === 0 && !clutchTipDismissed
+    ? `<div class="clutch-tip" id="clutch-tip"><span>Quiet moves hide your intent; loud moves can draw enemy fire.</span><button id="dismiss-clutch-tip" aria-label="Dismiss quiet and loud moves tip">Got it</button></div>`
+    : "";
+  bottom.innerHTML = `<div class="clutch-panel">${clutchMeters()}
+    <div class="timer clutch-clock" id="clutch-decision-timer"><div><i style="width:100%"></i></div><span>${clutchConfig.decisionSeconds}s</span></div>
+    <div class="move-grid">${buttons.map(move => {
+      const info = clutchMoveInfo[move], available = legal.includes(move), used = move === "decoy" && !state.decoyAvailable;
+      return `<button class="move-choice" data-move="${move}" ${available ? "" : "disabled"} aria-label="${info.label}: ${info.hint}">${info.label}${used ? " · Used" : ""}<small>${info.hint}</small></button>`;
+    }).join("")}</div>${tip}<p class="clutch-note">No choice by zero? Hold is selected automatically.</p></div>`;
+  bottom.querySelectorAll("[data-move]").forEach(button => button.onclick = () => chooseClutchMove(button.dataset.move));
+  const dismiss = $("dismiss-clutch-tip");
+  if (dismiss) dismiss.onclick = () => { clutchTipDismissed = true; $("clutch-tip").remove(); };
+}
+function clutchActionText(move,events,timedOut) {
+  if (timedOut) return "Time ran out. You held position and lowered the noise.";
+  const shot = events.find(event => event.type === "shot");
+  if (move === "peek") return shot && shot.hit ? "Your shot neutralized an enemy." : "Your shot missed; enemies returned fire.";
+  if (move === "hold") return "You stayed quiet, lowered the noise, and focused your next shot.";
+  if (move === "sprint") return "You moved quickly, saving time but making noise.";
+  if (move === "decoy") return "One enemy followed the decoy away from the fight.";
+  return move === "plant" ? "The bomb is planted. Clear the remaining threats." : "The bomb is defused. Clear the remaining threats.";
+}
+function chooseClutchMove(move,timedOut=false) {
+  if (mode !== "clutch-decision" || !clutchState) return;
+  const legal = clutchEngine.getLegalMoves(clutchState);
+  if (!legal.includes(move)) move = "hold";
+  const before = clutchState, result = clutchEngine.resolveMove(before,move);
+  clutchState = result.state; clutchAnimation = {before,events:result.events,move,started:performance.now(),duration:calm?.04:1.05};
+  mode = "clutch-animation"; t0 = clutchAnimation.started; secsLeft = 0;
+  renderClutchAnimation(move,result.events,timedOut);
+  if (!timedOut) tone(move === "peek" ? 390 : move === "sprint" ? 170 : 260,.16,"triangle",.16,move === "peek" ? 720 : 120);
+}
+function renderClutchAnimation(move,events,timedOut) {
+  top_.innerHTML = `${clutchMeta()}<h2>${clutchMoveInfo[move].label}</h2><p>${clutchActionText(move,events,timedOut)}</p>`;
+  bottom.innerHTML = `<div class="clutch-panel">${clutchMeters()}<p class="clutch-note">Resolving moment ${clutchState.moment} of ${clutchState.maxMoments}…</p></div>`;
+}
+function finishClutchAnimation() {
+  clutchAnimation = null;
+  if (clutchState.complete) finishClutchRound();
+  else beginClutchDecision();
+}
+function finishClutchRound() {
+  clutchStreak = clutchState.won ? clutchStreak+1 : 0;
+  clutchRoundScore = clutchEngine.scoreRound(clutchState,clutchStreak);
+  clutchRunScore += clutchRoundScore.total; clutchAnimation = null; mode = "clutch-result";
+  shout(clutchState.won ? "Clutch!" : "Down",clutchState.won ? "gold" : "red");
+  renderClutchResult(); updateClutchStats();
+}
+function renderClutchResult() {
+  const last = clutchLevel === clutchConfig.levels.length, result = clutchState.won ? "Round won" : "Round lost";
+  top_.innerHTML = `${clutchMeta()}<h2>${result}</h2><p>Health ${Math.round(clutchState.health)} · Time ${Math.ceil(clutchState.secondsLeft)}s · Noise ${Math.round(clutchState.noise)}</p>
+    <p>Round score <b>${clutchRoundScore.total}</b> · Streak bonus <b>${clutchRoundScore.streakBonus}</b></p><p class="dim" id="clutch-pro-stats">Loading professional stats…</p>${last ? `<h2>Final score ${clutchRunScore}</h2>` : `<p class="dim">Run total: ${clutchRunScore}</p>`}`;
+  bottom.innerHTML = `<div class="clutch-panel">${clutchMeters()}<button class="go" id="clutch-next">${last ? "Choose a mode" : `Level ${clutchLevel+1}`}</button></div>`;
+  $("clutch-next").onclick = () => {
+    if (last) home();
+    else { clutchLevel++; startClutchRound(); }
+  };
+}
+async function updateClutchStats() {
+  const state = clutchState, level = clutchLevel, element = $("clutch-pro-stats");
+  if (!state || !element) return;
+  const seconds = state.maxSeconds;
+  const timeBucket = seconds < 15 ? "0-14" : seconds < 30 ? "15-29" : seconds < 60 ? "30-59" : "60+";
+  const situation = {side:state.side === "a" ? "attacker" : "defender",enemies:state.enemies.length,planted:state.startingPlanted,timeBucket};
+  const stats = await loadClutchStats();
+  if (mode !== "clutch-result" || clutchState !== state || clutchLevel !== level) return;
+  const result = clutchEngine.lookupSituationStats(stats,situation);
+  if (result.status === "available") element.textContent = `Pros win this situation ${result.percent}% of the time (${result.cases} cases).`;
+  else if (result.status === "rare") element.textContent = "Pros win this situation: rare situation (fewer than 10 cases).";
+  else element.textContent = "Professional stats unavailable.";
 }
 function boothStory(r) {
   const e = r.units.filter(u => u[0] !== r.hero).length, who = e === 1 ? "the enemy" : `all ${e} enemies`;
@@ -308,18 +571,23 @@ function boothError(message) {
   bottom.innerHTML = `<button class="go" id="booth-back">Back</button>`;
   $("booth-back").onclick = home;
 }
-async function startBooth() {
-  const button = $("booth-start"); if (button) button.disabled = true;
+async function createBooth(gameType,buttonId) {
+  const button = $(buttonId); if (button) button.disabled = true;
   try {
     try { ac = ac || new AudioContext(); ac.resume(); } catch (e) {}
-    const response = await fetch("/api/rooms",{method:"POST"});
+    const options = gameType === "clutch"
+      ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({gameType:"clutch"})}
+      : {method:"POST"};
+    const response = await fetch("/api/rooms",options);
     if (!response.ok) throw new Error("Room creation failed");
     const room = await response.json();
-    booth = {roomCode:room.roomCode,screenToken:room.screenToken,phase:null,roundNumber:0,pollTimer:null,polling:false,rendered:false};
+    booth = {gameType,roomCode:room.roomCode,screenToken:room.screenToken,phase:null,roundNumber:0,momentNumber:0,clutchState:null,clutchAnimation:null,clutchTipDismissed:false,pollTimer:null,polling:false,rendered:false};
     $("rules").hidden = true; top_.innerHTML = "<h2>Opening booth</h2><p>Preparing this room's vote...</p>";
-    bottom.innerHTML = ""; mode = "booth-vote"; scene = ROUNDS[0]; pollBooth();
+    bottom.innerHTML = ""; mode = gameType === "clutch" ? "booth-clutch-voting" : "booth-vote"; scene = ROUNDS[0]; pollBooth();
   } catch (error) { boothError("Start the booth server and try again."); }
 }
+function startBooth() { return createBooth("classic","start-classic-booth"); }
+function startClutchBooth() { return createBooth("clutch","start-clutch-booth"); }
 async function pollBooth() {
   const active = booth;
   if (!active || active.polling) return;
@@ -330,11 +598,24 @@ async function pollBooth() {
     if (!response.ok) throw new Error("Screen update failed");
     const data = await response.json();
     if (booth !== active) return;
-    const previous = active.phase, newRound = data.roundNumber !== active.roundNumber;
-    active.phase = data.phase; active.roundNumber = data.roundNumber; scene = data.round;
+    const previous = active.phase, oldGameType = active.gameType, newRound = data.roundNumber !== active.roundNumber;
+    const newMoment = data.gameType === "clutch" && data.momentNumber !== active.momentNumber;
+    if (data.gameType === "clutch") {
+      if (data.phase === "animation" && previous !== "animation") {
+        active.clutchAnimation = {before:active.clutchState || data.state,events:data.events,move:data.selectedMove,started:performance.now(),duration:calm?.04:1.05};
+      }
+      if (data.phase === "voting" && newMoment) active.clutchAnimation = null;
+      active.clutchState = data.state; active.momentNumber = data.momentNumber;
+      mode = `booth-clutch-${data.phase}`;
+    } else {
+      active.clutchAnimation = null; scene = data.round; mode = `booth-${data.phase}`;
+    }
+    active.gameType = data.gameType || "classic"; active.phase = data.phase; active.roundNumber = data.roundNumber;
     if (data.phase === "replay" && previous !== "replay") { t0 = performance.now(); fired = new Set(); }
-    mode = `booth-${data.phase}`;
-    if (!active.rendered || previous !== data.phase || newRound) { renderBooth(data); active.rendered = true; }
+    if (!active.rendered || oldGameType !== active.gameType || previous !== data.phase || newRound || newMoment) {
+      if (active.gameType === "clutch") renderBoothClutch(data); else renderBooth(data);
+      active.rendered = true;
+    } else if (active.gameType === "clutch") updateBoothClutch(data);
     else updateBooth(data);
   } catch (error) {
     if (booth === active) {
@@ -346,6 +627,57 @@ async function pollBooth() {
     active.polling = false;
     if (booth === active) active.pollTimer = setTimeout(pollBooth,450);
   }
+}
+function boothClutchMeta(data) {
+  return `<div class="meta"><span>Room <b>${data.roomCode}</b></span><span>Level ${data.roundNumber}/5</span><span>Moment ${data.momentNumber}/${data.state.maxMoments}</span></div>`;
+}
+function boothClutchSituation(state) {
+  const seconds = state.maxSeconds, timeBucket = seconds < 15 ? "0-14" : seconds < 30 ? "15-29" : seconds < 60 ? "30-59" : "60+";
+  return {side:state.side === "a" ? "attacker" : "defender",enemies:state.enemies.length,planted:state.startingPlanted,timeBucket};
+}
+function renderBoothClutch(data) {
+  const state = data.state, activeEnemies = state.enemies.filter(enemy => enemy.status === "active").length;
+  const meta = boothClutchMeta(data), counts = Object.entries(data.voteCounts || {}).map(([move,count]) => `${clutchMoveInfo[move]?.label || move} ${count}`).join(" · ");
+  if (data.phase === "voting") top_.innerHTML = `${meta}<h2>Choose the next move</h2><p>${activeEnemies} enemy${activeEnemies === 1 ? "" : "ies"} active · The most-voted legal move plays.</p>`;
+  else if (data.phase === "animation") top_.innerHTML = `${meta}<h2>${clutchMoveInfo[data.selectedMove]?.label || "Move resolved"}</h2><p>The crowd's choice is playing out.</p>`;
+  else if (data.phase === "level-done") top_.innerHTML = `${meta}<h2>${data.roundScore.won ? "Clutch secured" : "Round lost"}</h2><p>Health ${Math.round(state.health)} · Time ${Math.ceil(state.secondsLeft)}s · Level score ${data.roundScore.total} · Streak bonus ${data.roundScore.streakBonus}</p><p class="dim">Run total: ${data.runScore}</p><p class="dim" id="booth-clutch-stats">Loading professional stats…</p>`;
+  else top_.innerHTML = `${meta}<h2>Booth run complete</h2><p>Final score ${data.runScore} · ${data.roundScore?.won ? "Final level won" : "Final level lost"}</p><p class="dim" id="booth-clutch-stats">Loading professional stats…</p>`;
+
+  const voting = data.phase === "voting", finished = data.phase === "level-done", complete = data.phase === "done";
+  const progress = voting ? Math.max(0,Math.min(100,data.secondsLeft/data.durationSeconds*100)) : 0;
+  const note = voting ? "Scan to choose a legal move before time runs out." : data.phase === "animation" ? "Move is resolving on the big screen." : finished ? "Level complete. Continue when you are ready." : "Booth run complete.";
+  const tip = voting && data.roundNumber === 1 && data.momentNumber === 1 && !booth.clutchTipDismissed
+    ? `<div class="clutch-tip" id="booth-clutch-tip"><span>Quiet moves hide your intent; loud moves can draw enemy fire.</span><button id="dismiss-booth-tip">Got it</button></div>`
+    : "";
+  bottom.innerHTML = `<div class="booth-panel"><img src="${data.qrCode}" alt="Scan to vote on moves in room ${data.roomCode}"><div class="booth-info">${clutchMeters(state)}
+    <p class="dim">BE THE CLUTCH · MOVE VOTING</p><p class="booth-code">${data.roomCode}</p>
+    ${voting ? `<div class="timer" id="booth-timer"><div><i id="booth-progress" style="width:${progress}%"></i></div><span id="booth-seconds">${data.secondsLeft}s</span></div>` : `<p class="dim">${data.phase === "animation" ? "MOVE RESOLVING" : complete ? "RUN COMPLETE" : "LEVEL COMPLETE"}</p>`}
+    <p class="booth-count" id="booth-votes">${data.voteCount} vote${data.voteCount === 1 ? "" : "s"}${counts ? ` · ${counts}` : ""}</p><p class="dim" id="booth-message">${note}</p>${tip}
+    <div class="booth-actions">${voting ? `<button id="simulate-crowd">Simulate crowd</button>` : ""}${finished ? `<button class="go" id="next-booth">Next level</button>` : ""}<button id="end-booth">End booth</button></div>
+  </div></div>`;
+  const simulate = $("simulate-crowd"); if (simulate) simulate.onclick = simulateCrowd;
+  const next = $("next-booth"); if (next) next.onclick = nextBoothRound;
+  $("end-booth").onclick = home;
+  const dismissTip = $("dismiss-booth-tip");
+  if (dismissTip) dismissTip.onclick = () => { booth.clutchTipDismissed = true; $("booth-clutch-tip").remove(); };
+  if (finished || complete) updateBoothClutchStats(data);
+}
+function updateBoothClutch(data) {
+  const counts = Object.entries(data.voteCounts || {}).map(([move,count]) => `${clutchMoveInfo[move]?.label || move} ${count}`).join(" · ");
+  const count = $("booth-votes"); if (count) count.textContent = `${data.voteCount} vote${data.voteCount === 1 ? "" : "s"}${counts ? ` · ${counts}` : ""}`;
+  const message = $("booth-message"); if (message) message.textContent = data.phase === "voting" ? "Scan to choose a legal move before time runs out." : "Move is resolving on the big screen.";
+  const seconds = $("booth-seconds"); if (seconds) seconds.textContent = `${data.secondsLeft}s`;
+  const progress = $("booth-progress"); if (progress) progress.style.width = `${Math.max(0,Math.min(100,data.secondsLeft/data.durationSeconds*100))}%`;
+}
+async function updateBoothClutchStats(data) {
+  const active = booth, state = data.state, level = data.roundNumber;
+  const stats = await loadClutchStats();
+  if (booth !== active || !active || active.roundNumber !== level || (active.phase !== "level-done" && active.phase !== "done")) return;
+  const element = $("booth-clutch-stats"); if (!element) return;
+  const result = clutchEngine.lookupSituationStats(stats,boothClutchSituation(state));
+  if (result.status === "available") element.textContent = `Pros win this situation ${result.percent}% of the time (${result.cases} cases).`;
+  else if (result.status === "rare") element.textContent = "Pros win this situation: rare situation (fewer than 10 cases).";
+  else element.textContent = "Professional stats unavailable.";
 }
 function renderBooth(data) {
   const r = data.round, e = r.units.filter(u => u[0] !== r.hero).length, votes = `${data.voteCount} vote${data.voteCount === 1 ? "" : "s"}`;
