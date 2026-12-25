@@ -1,0 +1,260 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Call the Clutch</title>
+<meta name="claude:search" content="Call the Clutch is an esports booth game. One player is left against a team, you call whether they survive, then watch a slow-motion replay in a glowing arena. Broadcast style with sound and a high score board.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,600;0,700;1,700&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* Layout: full-screen broadcast stage; arena behind, headline on top, two giant calls at the bottom. Single dark look. */
+:root{color-scheme:dark;--bg:#070a1a;--fg:#f3f5ff;--dim:#9aa3d4;--gold:#ffd23f;--red:#ff4d5e;--cyan:#37e6ff;--disp:"Chakra Petch",system-ui,sans-serif;--body:"Barlow",system-ui,sans-serif}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 var(--body);overflow-x:hidden}
+#stage{position:relative;min-height:100%;height:100%;display:flex;flex-direction:column;overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+#top,#bottom{position:relative;z-index:2;text-align:center;padding-inline:max(16px,env(safe-area-inset-left,0px)) max(16px,env(safe-area-inset-right,0px))}
+#top{padding-block:14px 0}
+#bottom{margin-top:auto;padding-block:0 18px;display:flex;flex-direction:column;align-items:center;gap:10px}
+h1,h2{font-family:var(--disp);font-style:italic;font-weight:700;margin:0;text-transform:uppercase;line-height:1;text-wrap:balance}
+h1{font-size:clamp(2.8rem,10vw,6.4rem);text-shadow:0 0 40px rgba(55,230,255,.45)}
+h1 em{color:var(--gold)}
+h2{font-size:clamp(1.8rem,6vw,3.4rem)}
+p{margin:6px auto 0;max-width:56ch;text-shadow:0 1px 8px var(--bg),0 0 4px var(--bg)}
+.dim{color:var(--dim);font-size:.9rem}
+.meta{display:flex;justify-content:space-between;gap:10px;font:600 1rem var(--disp);text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin-bottom:8px}
+.meta b{color:var(--gold)}
+button{font:700 1.3rem var(--disp);text-transform:uppercase;cursor:pointer;color:var(--fg);background:#131a3d;border:2px solid var(--dim);padding:14px 20px;clip-path:polygon(14px 0,100% 0,calc(100% - 14px) 100%,0 100%)}
+button:hover{filter:brightness(1.25)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--cyan);outline-offset:-6px}
+.go{background:var(--gold);border-color:var(--gold);color:var(--bg);padding:14px 56px;font-size:1.6rem}
+.calls{display:grid;grid-template-columns:1fr 1fr;gap:12px;width:min(100%,720px)}
+.calls button{padding:20px 14px;font-size:clamp(1.2rem,4.5vw,2rem)}
+.yes{border-color:var(--gold);background:#4a3a0a}
+.no{border-color:var(--red);background:#4a0f22}
+#flash{position:absolute;inset:0;z-index:3;display:flex;align-items:center;justify-content:center;pointer-events:none;text-align:center}
+#flash span{font:italic 700 clamp(3.5rem,17vw,10rem)/1 var(--disp);text-transform:uppercase;animation:slam 1.3s ease-out forwards;text-shadow:0 0 50px currentColor}
+@keyframes slam{0%{transform:scale(2.6);opacity:0}18%{transform:scale(1);opacity:1}75%{transform:scale(1.04);opacity:1}100%{transform:scale(1.1);opacity:0}}
+ol{list-style:none;padding:0;margin:0;width:min(100%,340px);font:600 1.1rem var(--disp);background:rgba(7,10,26,.8)}
+ol li{display:flex;justify-content:space-between;padding:5px 12px;border-bottom:1px solid #2a3266}
+input{font:700 1.4rem var(--disp);width:6ch;text-align:center;text-transform:uppercase;background:var(--bg);color:var(--fg);border:2px solid var(--gold);padding:8px}
+.row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+#mute{position:absolute;right:max(10px,env(safe-area-inset-right,0px));top:44%;z-index:4;font-size:.8rem;padding:8px 14px;opacity:.75}
+#rules{position:absolute;inset:0;z-index:5;overflow:auto;background:rgba(7,10,26,.86);padding-block:24px;padding-inline:max(16px,env(safe-area-inset-left,0px)) max(16px,env(safe-area-inset-right,0px));text-align:center}
+#rules .wrap{max-width:760px;margin:0 auto;display:flex;flex-direction:column;align-items:center;gap:18px}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:24px;text-align:left;width:100%}
+.cols h3{font:700 1.2rem var(--disp);text-transform:uppercase;color:var(--cyan);margin:0 0 6px}
+.cols ul{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
+@media(max-width:640px){.cols{grid-template-columns:1fr}}
+.timer{width:min(100%,720px);display:flex;align-items:center;gap:10px;font:700 1.6rem var(--disp);font-variant-numeric:tabular-nums}
+.timer div{flex:1;height:10px;background:#1c2450}
+.timer i{display:block;height:100%;width:100%;background:var(--cyan)}
+.timer.hot{color:var(--red)}.timer.hot i{background:var(--red)}
+@media(prefers-reduced-motion:reduce){#flash span{animation-duration:.01s;animation-fill-mode:none}}
+</style>
+<div id="stage">
+  <canvas id="arena" role="img" aria-label="Arena seen from above and behind"></canvas>
+  <div id="top" aria-live="polite"></div>
+  <div id="flash"></div>
+  <div id="rules" hidden></div>
+  <button id="mute">Sound on</button>
+  <div id="bottom"></div>
+</div>
+<script src="real-rounds.js"></script>
+<script>
+// units: [team, startX, startY, endX, endY, knockedOut]. hero: the team with one player left.
+// answer: 0 = lone player wins, 1 = loses. kills: [killerIndex, victimIndex, when 0..1]
+const R = (hero,planted,left,answer,units,charge,kills,why) => ({hero,planted,left,answer,units,charge,kills,why});
+const ROUNDS = [
+ R("a",true,31,0,[["a",14,48,22,30,0],["d",55,14,34,20,1],["d",62,56,38,36,1]],[24,20],[[0,1,.4],[0,2,.8]],"They waited beside the bomb and took the two enemies one at a time."),
+ R("d",true,8,1,[["d",90,60,82,46,0],["a",56,26,66,24,0]],[76,16],[],"They were too far away to reach the bomb and switch it off."),
+ R("d",true,30,0,[["d",90,36,78,20,0],["a",46,48,66,28,1]],[78,18],[[0,1,.45]],"They beat the last enemy and still had time to switch off the bomb."),
+ R("a",false,9,1,[["a",48,66,44,50,0],["d",12,10,30,32,0],["d",72,14,56,38,0]],null,[[1,0,.8]],"Time was nearly gone and they ran into two enemies."),
+ R("a",false,40,0,[["a",50,64,82,20,0],["d",20,18,56,46,1]],null,[[0,1,.55]],"They fooled the enemy into coming the wrong way, then struck."),
+ R("d",false,25,1,[["d",84,14,68,30,1],["a",48,52,62,36,1],["a",96,56,80,38,0]],null,[[0,1,.4],[2,0,.75]],"Two enemies came from two sides at once.")
+,
+ R("a",true,24,0,[["a",12,52,18,34,0],["d",60,10,32,22,1],["d",70,40,40,30,1],["d",44,62,30,44,1]],[24,22],[[0,1,.3],[0,2,.55],[0,3,.8]],"They held a hidden spot and picked off all three."),
+ R("d",true,19,1,[["d",92,58,78,36,1],["a",70,8,72,12,0],["a",52,26,62,30,0],["a",88,30,86,28,0]],[76,18],[[2,0,.6]],"Three enemies were watching the bomb from three sides."),
+ R("a",false,30,1,[["a",48,64,30,32,1],["d",14,14,20,24,0],["d",34,8,32,20,0]],null,[[1,0,.7]],"They walked into two enemies who were waiting together."),
+ R("d",false,14,0,[["d",18,16,20,18,0],["a",60,52,40,36,1],["a",74,44,58,40,0]],null,[[0,1,.5]],"They stayed hidden until time ran out.")
+];
+const LEVELS = [
+ {secs:25, enemies:[1], hide:0},
+ {secs:20, enemies:[1,2], hide:0},
+ {secs:16, enemies:[2], hide:0},
+ {secs:13, enemies:[2,3], hide:5},
+ {secs:10, enemies:[3], hide:3}
+];
+const foes = r => r.units.filter(u => u[0] !== r.hero).length;
+const REAL = window.REAL_ROUNDS || [];
+const $ = id => document.getElementById(id), top_ = $("top"), bottom = $("bottom"), flash = $("flash"), cv = $("arena"), g = cv.getContext("2d");
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let deck = null, n, score, streak, board = [], scene = ROUNDS[0], mode = "home", t0 = 0, idle, W, H, fired;
+try { board = JSON.parse(localStorage.getItem("ctc-board")) || []; } catch (e) {}
+
+/* sound */
+let ac, muted = false;
+function tone(f, dur, type="sine", vol=.2, to=f, delay=0) {
+  if (muted || !ac) return;
+  const o = ac.createOscillator(), a = ac.createGain(), t = ac.currentTime + delay;
+  o.type = type; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(to, t + dur);
+  a.gain.setValueAtTime(vol, t); a.gain.exponentialRampToValueAtTime(.001, t + dur);
+  o.connect(a).connect(ac.destination); o.start(t); o.stop(t + dur);
+}
+let secsLeft = 99;
+(function heart() {
+  const hot = secsLeft <= 5, gap = hot ? 230 + Math.max(0, secsLeft) * 80 : 1100;
+  if (mode === "call") { tone(62,.16,"sine",hot?.8:.45,40); tone(55,.18,"sine",hot?.55:.3,38,hot?.13:.22); }
+  setTimeout(heart, mode === "call" ? gap : 200);
+})();
+$("mute").onclick = () => { muted = !muted; $("mute").textContent = muted ? "Sound off" : "Sound on"; };
+
+/* arena */
+function size() { const d = Math.min(devicePixelRatio || 1, 2); W = cv.clientWidth; H = cv.clientHeight; cv.width = W*d; cv.height = H*d; g.setTransform(d,0,0,d,0,0); }
+addEventListener("resize", size);
+function P(x, y, z=0) { // tilted camera
+  const depth = (y + 8) / 86, k = .72 + .34*depth, s = Math.min(W/122, H/108);
+  return [W/2 + (x-50)*s*k, H*.53 + ((y-35)*.74 - z)*s*k, s*k];
+}
+function line(a, b, color, w=1) { g.strokeStyle = color; g.lineWidth = w; g.beginPath(); g.moveTo(a[0],a[1]); g.lineTo(b[0],b[1]); g.stroke(); }
+function ring(x, y, r, color, w=2, fill) {
+  const p = P(x,y); g.beginPath(); g.ellipse(p[0], p[1], r*p[2], r*p[2]*.6, 0, 0, 7);
+  if (fill) { g.fillStyle = fill; g.fill(); } g.strokeStyle = color; g.lineWidth = w; g.stroke();
+}
+function label(text, p, color, px) { g.font = `700 ${px}px "Chakra Petch",system-ui`; g.textAlign = "center"; g.lineWidth = 4; g.lineJoin = "round"; g.strokeStyle = "#070a1a"; g.strokeText(text,p[0],p[1]); g.fillStyle = color; g.fillText(text,p[0],p[1]); }
+function draw(now) {
+  requestAnimationFrame(draw);
+  g.clearRect(0,0,W,H);
+  const bg = g.createRadialGradient(W/2,H*.52,0,W/2,H*.52,Math.max(W,H)*.6);
+  bg.addColorStop(0,"#17235c"); bg.addColorStop(1,"#070a1a"); g.fillStyle = bg; g.fillRect(0,0,W,H);
+  for (let x=-10; x<=110; x+=10) line(P(x,-8), P(x,78), "rgba(55,230,255,.17)");
+  for (let y=-8; y<=78; y+=8.6) line(P(-10,y), P(110,y), "rgba(55,230,255,.17)");
+  const r = scene, el = (now - t0)/1000;
+  let blind = false;
+  if (mode === "call") {
+    const L = LEVELS[n]; secsLeft = Math.max(0, L.secs - el); blind = L.hide && el > L.hide;
+    const t = $("timer");
+    if (t) { t.classList.toggle("hot", secsLeft <= 5); t.querySelector("i").style.width = (secsLeft/L.secs*100) + "%"; t.querySelector("span").textContent = Math.ceil(secsLeft) + "s"; }
+    if (!secsLeft) call(-1);
+  }
+  const prog = mode === "replay" ? Math.min(1, el / (calm ? .01 : 4.5)) : mode === "done" ? 1 : 0;
+  const pos = r.units.map(u => { const e = prog*prog*(3-2*prog); return [u[1]+(u[3]-u[1])*e, u[2]+(u[4]-u[2])*e]; });
+  const dead = i => { const k = r.kills.find(k => k[1] === i); return k ? prog >= k[2] : prog >= 1 && r.units[i][5]; };
+  if (r.charge) {
+    const [x,y] = r.charge, beat = (now/900)%1;
+    ring(x,y,2+beat*9,`rgba(255,77,94,${1-beat})`,3);
+    ring(x,y,2.4,"#fff",2,"#ff4d5e");
+    label("BOMB", P(x,y,-7), "#fff", Math.max(11, P(x,y)[2]*2.6));
+  }
+  r.units.map((u,i) => i).sort((a,b) => pos[a][1]-pos[b][1]).forEach(i => {
+    const u = r.units[i], me = u[0] === r.hero, [x,y] = pos[i], color = me ? "#ffd23f" : "#ff4d5e", out = dead(i);
+    if (blind && !me) return;
+    if (!out) line(P(u[1],u[2]), P(x,y), me ? "rgba(255,210,63,.55)" : "rgba(255,77,94,.45)", 2);
+    if (out) { const p = P(x,y,1); line([p[0]-9,p[1]-9],[p[0]+9,p[1]+9],"#6b739f",4); line([p[0]+9,p[1]-9],[p[0]-9,p[1]+9],"#6b739f",4); return; }
+    ring(x,y,me?4.6:3.4,color,2,me?"rgba(255,210,63,.25)":"rgba(255,77,94,.2)");
+    if (me) ring(x,y,6+Math.sin(now/220),"rgba(255,210,63,.5)",1.5);
+    const h = me?11:8.5, base = P(x,y), tip = P(x,y,h), w = (me?1.7:1.3)*base[2];
+    const beam = g.createLinearGradient(0,base[1],0,tip[1]); beam.addColorStop(0,color); beam.addColorStop(1,"rgba(255,255,255,.85)");
+    g.shadowColor = color; g.shadowBlur = 18; g.fillStyle = beam;
+    g.beginPath(); g.moveTo(base[0]-w,base[1]); g.lineTo(tip[0]-w*.45,tip[1]); g.lineTo(tip[0]+w*.45,tip[1]); g.lineTo(base[0]+w,base[1]); g.fill();
+    g.beginPath(); g.arc(tip[0],tip[1]-w*.7,w*.9,0,7); g.fillStyle = color; g.fill(); g.shadowBlur = 0;
+    label(me ? "LONE PLAYER" : "ENEMY", P(x,y,h+5), color, Math.max(10, base[2]*(me?2.8:2.2)));
+  });
+  if (blind) label("ENEMIES HIDDEN. REMEMBER WHERE THEY WERE", [W/2, H*.27], "#9aa3d4", Math.max(11, Math.min(18, W/34)));
+  if (mode === "replay") {
+    r.kills.forEach((k,j) => {
+      const age = (prog - k[2]) * 4.5; if (age < 0 || age > .8) return;
+      const v = pos[k[1]];
+      if (k[0] >= 0) { g.shadowColor = "#fff"; g.shadowBlur = 20; line(P(...pos[k[0]],6), P(...v,5), `rgba(255,255,255,${1-age/.8})`, 4); g.shadowBlur = 0; }
+      ring(v[0],v[1],3+age*18,`rgba(255,255,255,${1-age/.8})`,4);
+      if (!fired.has(j)) { fired.add(j); tone(900,.12,"sawtooth",.25,80); tone(120,.35,"square",.2,40); }
+    });
+    if (prog >= 1) verdict();
+  }
+}
+
+/* screens */
+const shout = (text, color) => { flash.innerHTML = `<span style="color:var(--${color})">${text}</span>`; };
+const boardHtml = () => board.length ? "<ol>" + board.map((r,i) => `<li><span>${i+1}. ${String(r.name).replace(/[<>&]/g,"")}</span><span>${+r.score}</span></li>`).join("") + "</ol>" : "";
+function home() {
+  clearTimeout(idle); deck = null; mode = "home"; scene = ROUNDS[0]; flash.innerHTML = "";
+  top_.innerHTML = ""; bottom.innerHTML = "";
+  const rules = $("rules"); rules.hidden = false; rules.scrollTop = 0;
+  rules.innerHTML = `<div class="wrap"><h1>Call the <em>clutch</em></h1><p>One player left. A whole team against them. Can they pull it off?</p>
+    <div class="cols"><div><h3>Rules</h3><ul>
+      <li>Look at the arena. <b style="color:var(--gold)">Gold</b> is the lone player, <b style="color:var(--red)">red</b> are enemies.</li>
+      <li>Pick <b>They win</b> or <b>They lose</b> before the timer ends.</li>
+      <li>5 levels. Each one gives you less time and tougher odds.</li>
+      <li>On levels 4 and 5 the enemies vanish after a few seconds.</li>
+      <li>Higher levels, faster answers and streaks score more.</li></ul></div>
+    <div><h3>Hints</h3><ul>
+      <li>Read who set the bomb. It changes everything.</li>
+      <li>If the <b>enemy</b> set it, beating them is not enough. The lone player must also switch it off.</li>
+      <li>If the <b>lone player's</b> team set it, time is on their side.</li>
+      <li>Check the distances: who can reach the bomb in time?</li></ul></div></div>
+    <button class="go" id="start">Play</button>${boardHtml()}</div>`;
+  $("start").onclick = () => {
+    try { ac = ac || new AudioContext(); ac.resume(); } catch (e) {}
+    rules.hidden = true; deck = makeDeck(); n = score = streak = 0; round();
+  };
+}
+// One round per level, win or loss picked at random, sometimes mirrored so it can't be memorised.
+function makeDeck() {
+  const used = new Set(), pool = REAL.length ? REAL : ROUNDS, any = a => a[Math.random()*a.length|0];
+  return LEVELS.map(L => {
+    const want = Math.random() < .5 ? 0 : 1, fits = r => !used.has(r) && L.enemies.includes(foes(r));
+    let list = pool.filter(r => fits(r) && r.answer === want);
+    if (!list.length) list = pool.filter(fits);
+    if (!list.length) list = ROUNDS.filter(r => !used.has(r));
+    const r = any(list); used.add(r);
+    if (Math.random() < .5) return r;
+    return {...r, units: r.units.map(u => [u[0], 100-u[1], u[2], 100-u[3], u[4], u[5]]), charge: r.charge && [100-r.charge[0], r.charge[1]]};
+  });
+}
+const meta = () => `<div class="meta"><span>Level ${n+1}/${deck.length}</span><span>Streak <b>${streak}</b></span><span><b>${score}</b> pts</span></div>`;
+function round() {
+  const r = scene = deck[n]; mode = "intro"; fired = new Set(); secsLeft = 99;
+  const e = r.units.filter(u => u[0] !== r.hero).length, who = e === 1 ? "the enemy" : `all ${e} enemies`;
+  const story = r.hero === "a"
+    ? (r.planted ? `Their bomb is set. It blows in about <b>${r.left}s</b>. They win if it blows, or if they knock out ${who}.` : `About <b>${r.left}s</b> left to set the bomb or knock out ${who}.`)
+    : (r.planted ? `The enemy bomb is ticking. About <b>${r.left}s</b> to switch it off.` : `Survive about <b>${r.left}s</b> without letting them set a bomb, or knock out ${who}.`);
+  top_.innerHTML = `${meta()}<h2>1 vs ${e}</h2><p>${story}</p>`;
+  bottom.innerHTML = `<div class="timer" id="timer"><div><i></i></div><span>${LEVELS[n].secs}s</span></div><div class="calls"><button class="yes" data-i="0">They win</button><button class="no" data-i="1">They lose</button></div><p class="dim">${r.real ? "Real match. Positions are approximate." : "Practice round."}</p>`;
+  bottom.querySelectorAll("button").forEach(b => b.onclick = () => call(+b.dataset.i));
+  shout(`1 vs ${e}`, "gold"); tone(70,.8,"sawtooth",.3,220);
+  mode = "call"; t0 = performance.now();
+}
+let pick, bonus = 0;
+function call(i) {
+  if (mode !== "call") return;
+  pick = i; bonus = Math.ceil(Math.max(0, secsLeft))*10; mode = "replay"; t0 = performance.now(); flash.innerHTML = "";
+  bottom.innerHTML = `<h2>Replay</h2><p class="dim">${i < 0 ? "Time ran out" : "You said: they " + (i ? "lose" : "win")}</p>`;
+  tone(200,.9,"triangle",.2,600);
+}
+function verdict() {
+  mode = "done";
+  const r = scene, good = pick === r.answer, won = r.answer === 0;
+  if (good) { streak++; score += 100*(n+1) + bonus + (streak-1)*50; } else streak = 0;
+  shout(won ? "Clutch!" : "Down", won ? "gold" : "red");
+  (won ? [392,523,659,784] : [300,240,180]).forEach((f,i) => tone(f,.35,"square",.12,f,i*.11));
+  top_.innerHTML = `${meta()}<h2>${pick < 0 ? "Too slow" : good ? "You read it right" : "It fooled you"}</h2><p>${r.why}</p>`;
+  bottom.innerHTML = `<button class="go" id="next">${n+1 < deck.length ? "Level " + (n+2) : "Final score"}</button>`;
+  $("next").onclick = () => { flash.innerHTML = ""; n++; n < deck.length ? round() : finish(); };
+}
+function finish() {
+  mode = "home"; deck = null;
+  top_.innerHTML = `<h2>Final score</h2><h1><em>${score}</em></h1>`;
+  const makes = score && (board.length < 5 || score > board[board.length-1].score);
+  bottom.innerHTML = `${makes ? `<form id="save" class="row"><input id="who" maxlength="3" placeholder="ABC" aria-label="Your initials" required><button>Save</button></form>` : ""}<div id="board">${boardHtml()}</div><button class="go" id="again">Next player</button>`;
+  $("again").onclick = home;
+  if (makes) $("save").onsubmit = e => {
+    e.preventDefault();
+    board = [...board, {name:$("who").value.toUpperCase(), score}].sort((a,b) => b.score-a.score).slice(0,5);
+    try { localStorage.setItem("ctc-board", JSON.stringify(board)); } catch (err) {}
+    $("save").remove(); $("board").innerHTML = boardHtml();
+  };
+  idle = setTimeout(home, 45000);
+}
+addEventListener("keydown", e => { if (deck && (e.key === "1" || e.key === "2")) call(+e.key - 1); });
+size(); home(); requestAnimationFrame(draw);
+</script>
