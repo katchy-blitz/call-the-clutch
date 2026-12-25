@@ -1,12 +1,27 @@
-// Turns GRID match files into real-rounds.js. The OUTPUT contains licensed data: never commit it.
-// Usage (Node 22.15+):  node make-rounds.js <folder with .jsonl.zst match files> [seriesId ...]
+// Turns GRID match files into external real-rounds.json. The OUTPUT contains licensed data: never commit it.
+// Usage (Node 22.15+):  set CTC_REAL_ROUNDS_DIR to an external folder, then node make-rounds.js <folder with .jsonl.zst match files> [seriesId ...]
 const fs = require('fs'), path = require('path'), zlib = require('zlib');
 const [dir, ...ids] = process.argv.slice(2);
-if (!dir) { console.log('Usage: node make-rounds.js <folder> [seriesId ...]'); process.exit(1); }
-const files = fs.readdirSync(dir).filter(f => /events_\d+_grid\.jsonl\.zst$/.test(f) && (!ids.length || ids.some(i => f.includes(i))));
+const outputDir = process.env.CTC_REAL_ROUNDS_DIR, projectRoot = fs.realpathSync(__dirname);
+const isInside = (root, target) => { const relative = path.relative(root,target); return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)); };
+function external(candidate, name) {
+  if (!candidate) throw new Error(`${name} is required`);
+  const absolute = path.resolve(candidate); let existing = absolute;
+  while (!fs.existsSync(existing)) {
+    const parent = path.dirname(existing);
+    if (parent === existing) throw new Error(`${name} cannot be resolved`);
+    existing = parent;
+  }
+  const canonical = path.resolve(fs.realpathSync(existing),path.relative(existing,absolute));
+  if (isInside(projectRoot,canonical)) throw new Error(`${name} must resolve outside the project`);
+  return absolute;
+}
+if (!dir || !outputDir) { console.log('Usage: set CTC_REAL_ROUNDS_DIR to an external folder, then node make-rounds.js <folder> [seriesId ...]'); process.exit(1); }
+const inputDir = fs.realpathSync(external(dir,'match folder')), destination = external(outputDir,'CTC_REAL_ROUNDS_DIR');
+const files = fs.readdirSync(inputDir).filter(f => /events_\d+_grid\.jsonl\.zst$/.test(f) && (!ids.length || ids.some(i => f.includes(i))));
 const out = [];
 for (const file of files) {
-  const events = zlib.zstdDecompressSync(fs.readFileSync(path.join(dir, file)), { maxOutputLength: 2 ** 30 }).toString()
+  const events = zlib.zstdDecompressSync(fs.readFileSync(path.join(inputDir, file)), { maxOutputLength: 2 ** 30 }).toString()
     .split('\n').filter(Boolean).flatMap(l => { const j = JSON.parse(l); return j.events.map(e => (e.t = Date.parse(j.occurredAt), e)); });
   let players = {}, round = null, game = null;
   const found = [];
@@ -67,6 +82,9 @@ for (const file of files) {
   }
   out.push(...found.map(f => f.round));
 }
-fs.writeFileSync(path.join(__dirname, 'real-rounds.js'), '// Licensed GRID data. Do not commit or upload.\nwindow.REAL_ROUNDS = ' + JSON.stringify(out) + ';\n');
+fs.mkdirSync(destination,{recursive:true});
+const realDestination = fs.realpathSync(destination), output = path.join(realDestination,'real-rounds.json');
+if (isInside(projectRoot,realDestination) || fs.existsSync(output) && fs.lstatSync(output).isSymbolicLink() && isInside(projectRoot,fs.realpathSync(output))) throw new Error('Private rounds must be written outside the project');
+fs.writeFileSync(output,JSON.stringify(out));
 const tally = [0, 1].map(a => out.filter(r => r.answer === a).length);
-console.log(`${out.length} rounds from ${files.length} files. Answers win/lose: ${tally}`);
+console.log(`${out.length} rounds from ${files.length} files. Answers win/lose: ${tally}. Wrote external private-round data.`);

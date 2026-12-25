@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#070a1a">
+  <title>Booth vs You · Call the Clutch</title>
+  <style>
+    :root{color-scheme:dark;--bg:#070a1a;--fg:#f3f5ff;--dim:#aab2d8;--gold:#ffd23f;--red:#ff6475;--cyan:#37e6ff}
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% 0,#17235c,var(--bg) 62%);color:var(--fg);font:16px/1.45 system-ui,sans-serif;display:grid;place-items:center;padding:20px}
+    main{width:min(100%,480px);text-align:center;background:rgba(7,10,26,.86);border:1px solid #2a3266;padding:clamp(22px,6vw,40px);box-shadow:0 16px 70px #0008}
+    h1{font-size:clamp(2rem,10vw,3.2rem);line-height:1;text-transform:uppercase;font-style:italic;margin:0;color:var(--gold)}
+    h2{font-size:1.2rem;margin:24px 0 8px}
+    p{margin:10px 0}
+    .dim{color:var(--dim)}
+    #room{font:700 1.15rem ui-monospace,monospace;letter-spacing:.16em;color:var(--cyan)}
+    .calls{display:grid;gap:12px;margin:24px 0}
+    button{min-height:64px;border:2px solid currentColor;background:#131a3d;color:var(--fg);font:800 1.35rem system-ui,sans-serif;cursor:pointer}
+    #win{color:var(--gold);background:#4a3a0a}
+    #lose{color:var(--red);background:#4a0f22}
+    button:disabled{opacity:.42;cursor:default}
+    button:focus-visible{outline:3px solid var(--cyan);outline-offset:3px}
+    #status{min-height:3.1em;font-size:1.1rem}
+  </style>
+</head>
+<body>
+  <main>
+    <p class="dim">CALL THE CLUTCH</p>
+    <h1>Booth vs You</h1>
+    <p id="room"></p>
+    <h2>Will the lone player win?</h2>
+    <div class="calls">
+      <button id="win" type="button">They win</button>
+      <button id="lose" type="button">They lose</button>
+    </div>
+    <p id="status" aria-live="polite">Connecting to this room...</p>
+    <p id="round" class="dim"></p>
+  </main>
+  <script>
+    const roomCode = (new URLSearchParams(location.search).get("room") || "").toUpperCase();
+    const roomLabel = document.getElementById("room"), status = document.getElementById("status"), roundLabel = document.getElementById("round");
+    const buttons = [document.getElementById("win"),document.getElementById("lose")];
+    const makeVoterId = () => typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `voter-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+    const voterId = (() => {
+      try {
+        let id = localStorage.getItem("ctc-voter-id");
+        if (!id) { id = makeVoterId(); localStorage.setItem("ctc-voter-id",id); }
+        return id;
+      } catch (error) { return makeVoterId(); }
+    })();
+    let checking = false, submitting = false, expired = false, nextPoll;
+    if (!/^[A-Z2-9]{6}$/.test(roomCode)) {
+      status.textContent = "This room code is not valid. Scan the booth QR code again.";
+      buttons.forEach(button => button.disabled = true);
+    } else {
+      roomLabel.textContent = `ROOM ${roomCode}`;
+      buttons[0].onclick = () => vote(0);
+      buttons[1].onclick = () => vote(1);
+      refresh();
+    }
+    async function refresh() {
+      if (checking || !/^[A-Z2-9]{6}$/.test(roomCode)) return;
+      checking = true;
+      try {
+        const response = await fetch(`/api/rooms/${roomCode}/phone?voterId=${encodeURIComponent(voterId)}`);
+        if (response.status === 404) { expired = true; status.textContent = "This room has ended. Scan a new booth code."; buttons.forEach(button => button.disabled = true); return; }
+        if (!response.ok) throw new Error("Room status unavailable");
+        const data = await response.json();
+        roundLabel.textContent = `Round ${data.roundNumber}`;
+        buttons.forEach(button => button.disabled = submitting || data.phase !== "voting" || data.hasVoted);
+        if (data.phase === "voting") status.textContent = data.hasVoted ? `Vote locked in. ${data.secondsLeft}s left — watch the screen.` : `Voting closes in ${data.secondsLeft}s.`;
+        else if (data.phase === "split") status.textContent = "The crowd has voted. Watch the big screen for the replay.";
+        else if (data.correct === true) status.textContent = "You called it right! The lone player won.";
+        else if (data.correct === false) status.textContent = "Not this time. The lone player did not win.";
+        else status.textContent = "No vote was recorded for this round.";
+      } catch (error) {
+        status.textContent = "Trying to reconnect to this room...";
+      } finally {
+        checking = false;
+        if (!expired && /^[A-Z2-9]{6}$/.test(roomCode)) nextPoll = setTimeout(refresh,800);
+      }
+    }
+    async function vote(choice) {
+      if (submitting) return;
+      submitting = true; buttons.forEach(button => button.disabled = true); status.textContent = "Sending your vote...";
+      try {
+        const response = await fetch(`/api/rooms/${roomCode}/votes`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({voterId,choice})});
+        if (response.status === 409) status.textContent = "This phone has already voted in this round.";
+        else if (response.status === 410) status.textContent = "Voting has closed for this round.";
+        else if (!response.ok) throw new Error("Vote was not accepted");
+        else status.textContent = "Vote recorded. Watch the big screen for the result.";
+      } catch (error) {
+        status.textContent = "Could not send your vote. Check your connection and try again.";
+      } finally {
+        submitting = false;
+        clearTimeout(nextPoll); refresh();
+      }
+    }
+  </script>
+</body>
+</html>

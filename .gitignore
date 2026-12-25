@@ -1,5 +1,7 @@
 # Licensed hackathon data: never commit
 real-rounds.js
+real-rounds.json
+node_modules/
 *.zst
 *.jsonl
 stl-hackathon-2026-grid-starter/

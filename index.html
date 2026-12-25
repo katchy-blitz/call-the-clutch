@@ -50,7 +50,15 @@ input{font:700 1.4rem var(--disp);width:6ch;text-align:center;text-transform:upp
 .timer div{flex:1;height:10px;background:#1c2450}
 .timer i{display:block;height:100%;width:100%;background:var(--cyan)}
 .timer.hot{color:var(--red)}.timer.hot i{background:var(--red)}
+.booth-panel{display:flex;align-items:center;gap:18px;width:min(100%,720px);padding:14px;background:rgba(7,10,26,.88);border:1px solid #2a3266}
+.booth-panel img{width:clamp(112px,20vw,176px);aspect-ratio:1;border:2px solid var(--cyan);background:#fff}
+.booth-info{flex:1;min-width:0;text-align:left}
+.booth-code{font:700 clamp(1.3rem,4vw,2rem) var(--disp);letter-spacing:.14em;color:var(--gold);margin:0}
+.booth-count{font:600 1rem var(--disp);color:var(--dim)}
+.booth-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}
+button:disabled{opacity:.55;cursor:wait}
 @media(prefers-reduced-motion:reduce){#flash span{animation-duration:.01s;animation-fill-mode:none}}
+@media(max-width:640px){.booth-panel{gap:10px;padding:8px}.booth-panel img{width:96px}.booth-info{text-align:center}.booth-actions{justify-content:center}.booth-actions button{font-size:1rem;padding:10px 12px}}
 </style>
 <div id="stage">
   <canvas id="arena" role="img" aria-label="Arena seen from above and behind"></canvas>
@@ -60,24 +68,10 @@ input{font:700 1.4rem var(--disp);width:6ch;text-align:center;text-transform:upp
   <button id="mute">Sound on</button>
   <div id="bottom"></div>
 </div>
-<script src="real-rounds.js"></script>
+<script src="practice-rounds.js"></script>
 <script>
 // units: [team, startX, startY, endX, endY, knockedOut]. hero: the team with one player left.
 // answer: 0 = lone player wins, 1 = loses. kills: [killerIndex, victimIndex, when 0..1]
-const R = (hero,planted,left,answer,units,charge,kills,why) => ({hero,planted,left,answer,units,charge,kills,why});
-const ROUNDS = [
- R("a",true,31,0,[["a",14,48,22,30,0],["d",55,14,34,20,1],["d",62,56,38,36,1]],[24,20],[[0,1,.4],[0,2,.8]],"They waited beside the bomb and took the two enemies one at a time."),
- R("d",true,8,1,[["d",90,60,82,46,0],["a",56,26,66,24,0]],[76,16],[],"They were too far away to reach the bomb and switch it off."),
- R("d",true,30,0,[["d",90,36,78,20,0],["a",46,48,66,28,1]],[78,18],[[0,1,.45]],"They beat the last enemy and still had time to switch off the bomb."),
- R("a",false,9,1,[["a",48,66,44,50,0],["d",12,10,30,32,0],["d",72,14,56,38,0]],null,[[1,0,.8]],"Time was nearly gone and they ran into two enemies."),
- R("a",false,40,0,[["a",50,64,82,20,0],["d",20,18,56,46,1]],null,[[0,1,.55]],"They fooled the enemy into coming the wrong way, then struck."),
- R("d",false,25,1,[["d",84,14,68,30,1],["a",48,52,62,36,1],["a",96,56,80,38,0]],null,[[0,1,.4],[2,0,.75]],"Two enemies came from two sides at once.")
-,
- R("a",true,24,0,[["a",12,52,18,34,0],["d",60,10,32,22,1],["d",70,40,40,30,1],["d",44,62,30,44,1]],[24,22],[[0,1,.3],[0,2,.55],[0,3,.8]],"They held a hidden spot and picked off all three."),
- R("d",true,19,1,[["d",92,58,78,36,1],["a",70,8,72,12,0],["a",52,26,62,30,0],["a",88,30,86,28,0]],[76,18],[[2,0,.6]],"Three enemies were watching the bomb from three sides."),
- R("a",false,30,1,[["a",48,64,30,32,1],["d",14,14,20,24,0],["d",34,8,32,20,0]],null,[[1,0,.7]],"They walked into two enemies who were waiting together."),
- R("d",false,14,0,[["d",18,16,20,18,0],["a",60,52,40,36,1],["a",74,44,58,40,0]],null,[[0,1,.5]],"They stayed hidden until time ran out.")
-];
 const LEVELS = [
  {secs:25, enemies:[1], hide:0},
  {secs:20, enemies:[1,2], hide:0},
@@ -86,10 +80,10 @@ const LEVELS = [
  {secs:10, enemies:[3], hide:3}
 ];
 const foes = r => r.units.filter(u => u[0] !== r.hero).length;
-const REAL = window.REAL_ROUNDS || [];
+const ROUNDS = window.PRACTICE_ROUNDS;
 const $ = id => document.getElementById(id), top_ = $("top"), bottom = $("bottom"), flash = $("flash"), cv = $("arena"), g = cv.getContext("2d");
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-let deck = null, n, score, streak, board = [], scene = ROUNDS[0], mode = "home", t0 = 0, idle, W, H, fired;
+let deck = null, n, score, streak, board = [], scene = ROUNDS[0], mode = "home", t0 = 0, idle, W, H, fired, booth = null;
 try { board = JSON.parse(localStorage.getItem("ctc-board")) || []; } catch (e) {}
 
 /* sound */
@@ -122,6 +116,75 @@ function ring(x, y, r, color, w=2, fill) {
   if (fill) { g.fillStyle = fill; g.fill(); } g.strokeStyle = color; g.lineWidth = w; g.stroke();
 }
 function label(text, p, color, px) { g.font = `700 ${px}px "Chakra Petch",system-ui`; g.textAlign = "center"; g.lineWidth = 4; g.lineJoin = "round"; g.strokeStyle = "#070a1a"; g.strokeText(text,p[0],p[1]); g.fillStyle = color; g.fillText(text,p[0],p[1]); }
+function roundBox(x,y,w,h,r,fill,stroke,lw=.16) {
+  g.beginPath(); g.moveTo(x+r,y); g.arcTo(x+w,y,x+w,y+h,r); g.arcTo(x+w,y+h,x,y+h,r); g.arcTo(x,y+h,x,y,r); g.arcTo(x,y,x+w,y,r); g.closePath();
+  g.fillStyle = fill; g.fill();
+  if (stroke) { g.lineWidth = lw; g.strokeStyle = stroke; g.stroke(); }
+}
+function drawRobot(base, me, dir, pose={}) {
+  const {walk=0,aim=0,hit=0,down=0,clock=0} = pose;
+  const scale = base[2], size = me ? 1.13 : 1, bodyAngle = down*1.35-hit*.14;
+  const tint = color => {
+    const n = parseInt(color.slice(1),16), gray = 132, f = down;
+    return `rgb(${Math.round(((n>>16)&255)*(1-f)+gray*f)},${Math.round(((n>>8)&255)*(1-f)+gray*f)},${Math.round((n&255)*(1-f)+gray*f)})`;
+  };
+  const main = tint(me ? "#d89b18" : "#d9364c"), light = tint(me ? "#ffd95b" : "#ff7180");
+  const shade = tint(me ? "#77500f" : "#701e35"), trim = tint(me ? "#fff0a0" : "#ffb3ac"), ink = tint("#172044");
+  const armor = tint(me ? "#f0bd34" : "#a92d43"), head = tint(me ? "#eab52e" : "#c52f48"), visor = tint(me ? "#fff1a1" : "#ffc0d0");
+  g.save(); g.translate(base[0],base[1]); g.scale(scale*size*dir,scale*size); g.rotate(bodyAngle);
+  g.lineCap = "round"; g.lineJoin = "round";
+  g.shadowColor = "rgba(0,0,0,.65)"; g.shadowBlur = 5; g.shadowOffsetY = 1.5;
+  const phase = clock*11, step = Math.sin(phase)*walk*.38;
+  const liftA = Math.max(0,Math.cos(phase))*walk*.24, liftB = Math.max(0,-Math.cos(phase))*walk*.24;
+  roundBox(-1.65+step,-1.05-liftA,1.45,1.02,.42,ink,shade,.18);
+  roundBox(.2-step,-1.05-liftB,1.45,1.02,.42,ink,shade,.18);
+  g.shadowBlur = 0; g.shadowOffsetY = 0;
+  g.lineWidth = .92; g.strokeStyle = main;
+  g.beginPath(); g.moveTo(-.94,-3.65); g.lineTo(-.94+step,-1.75-liftA); g.moveTo(.94,-3.65); g.lineTo(.94-step,-1.75-liftB); g.stroke();
+  g.fillStyle = light;
+  g.beginPath(); g.arc(-.94+step,-1.75-liftA,.48,0,7); g.arc(.94-step,-1.75-liftB,.48,0,7); g.fill();
+  roundBox(-1.62,-4.18,1.48,.76,.32,ink,main,.2);
+  roundBox(.14,-4.18,1.48,.76,.32,ink,main,.2);
+  for (const [x,y] of [[-1.28,-6.15],[1.28,-6.15]]) {
+    g.beginPath(); g.arc(x,y,.38,0,7); g.fillStyle = light; g.fill();
+  }
+  roundBox(-1.64,-6.55,3.28,3.35,.72,main,shade,.22);
+  roundBox(-1.98,-6.48,.72,1.62,.28,armor,shade,.16);
+  roundBox(1.26,-6.48,.72,1.62,.28,armor,shade,.16);
+  roundBox(-.64,-5.72,1.28,.6,.22,shade);
+  if (me) {
+    g.strokeStyle = trim; g.lineWidth = .16; g.beginPath(); g.moveTo(-.42,-5.42); g.lineTo(0,-5.08); g.lineTo(.42,-5.42); g.stroke();
+    roundBox(-2.14,-6.83,.72,.48,.22,light,trim,.12);
+  } else {
+    roundBox(-1.96,-6.92,.68,.78,.28,light,trim,.12);
+    roundBox(.42,-6.18,.7,.22,.1,trim);
+  }
+  roundBox(-1.34,-9.22,2.68,2.48,.72,head,shade,.2);
+  g.strokeStyle = main; g.lineWidth = .2; g.beginPath();
+  if (me) { g.moveTo(-.48,-9.12); g.lineTo(-.84,-9.88); g.lineTo(-1.04,-10.08); }
+  else { g.moveTo(.48,-9.12); g.lineTo(.72,-9.78); g.lineTo(.92,-9.78); }
+  g.stroke(); g.beginPath(); g.arc(me?-1.04:.94,me?-10.08:-9.78,.24,0,7); g.fillStyle = trim; g.fill();
+  roundBox(-1.04,-8.42,2.08,.72,.28,ink,shade,.12);
+  g.save(); g.shadowColor = visor; g.shadowBlur = 8*(1-down);
+  roundBox(-.88,-8.28,1.76,.42,.18,visor,trim,.08);
+  g.restore();
+  const weaponAngle = -aim*.38;
+  g.save(); g.translate(1.28,-6.15); g.rotate(weaponAngle); g.translate(-1.28,6.15);
+  g.lineWidth = .88; g.strokeStyle = main; g.beginPath();
+  g.moveTo(-1.28,-6.15); g.lineTo(-.34,-5.88); g.lineTo(1.52,-5.72); g.stroke();
+  g.beginPath(); g.arc(-.34,-5.88,.32,0,7); g.arc(1.52,-5.72,.34,0,7); g.fillStyle = light; g.fill();
+  g.lineWidth = .94; g.strokeStyle = shade; g.beginPath();
+  g.moveTo(1.28,-6.15); g.lineTo(1.85,-5.57); g.lineTo(2.36,-5.34); g.stroke();
+  g.beginPath(); g.arc(2.36,-5.34,.38,0,7); g.fillStyle = light; g.fill();
+  roundBox(1.52,-5.7,1.28,.62,.22,ink,shade,.14);
+  roundBox(2.48,-5.58,1.42,.4,.16,main,trim,.1);
+  roundBox(3.66,-5.49,.62,.22,.1,ink,light,.08);
+  g.fillStyle = light; g.beginPath(); g.arc(4.05,-5.38,.13,0,7); g.fill();
+  g.restore(); g.restore();
+  const dx = 4.05-1.28, dy = -5.38+6.15, ca = Math.cos(weaponAngle), sa = Math.sin(weaponAngle);
+  const wx = 1.28+dx*ca-dy*sa, wy = -6.15+dx*sa+dy*ca, cb = Math.cos(bodyAngle), sb = Math.sin(bodyAngle);
+  return [base[0]+(wx*cb-wy*sb)*scale*size*dir,base[1]+(wx*sb+wy*cb)*scale*size];
+}
 function draw(now) {
   requestAnimationFrame(draw);
   g.clearRect(0,0,W,H);
@@ -137,39 +200,71 @@ function draw(now) {
     if (t) { t.classList.toggle("hot", secsLeft <= 5); t.querySelector("i").style.width = (secsLeft/L.secs*100) + "%"; t.querySelector("span").textContent = Math.ceil(secsLeft) + "s"; }
     if (!secsLeft) call(-1);
   }
-  const prog = mode === "replay" ? Math.min(1, el / (calm ? .01 : 4.5)) : mode === "done" ? 1 : 0;
+  const replayMode = mode === "replay" || mode === "booth-replay";
+  const doneMode = mode === "done" || mode === "booth-done";
+  const prog = replayMode ? Math.min(1, el / (calm ? .01 : 4.5)) : doneMode ? 1 : 0;
   const pos = r.units.map(u => { const e = prog*prog*(3-2*prog); return [u[1]+(u[3]-u[1])*e, u[2]+(u[4]-u[2])*e]; });
-  const dead = i => { const k = r.kills.find(k => k[1] === i); return k ? prog >= k[2] : prog >= 1 && r.units[i][5]; };
+  const replaying = replayMode || doneMode, replayDuration = calm ? .01 : 4.5;
   if (r.charge) {
     const [x,y] = r.charge, beat = (now/900)%1;
     ring(x,y,2+beat*9,`rgba(255,77,94,${1-beat})`,3);
     ring(x,y,2.4,"#fff",2,"#ff4d5e");
     label("BOMB", P(x,y,-7), "#fff", Math.max(11, P(x,y)[2]*2.6));
   }
+  const muzzles = [];
   r.units.map((u,i) => i).sort((a,b) => pos[a][1]-pos[b][1]).forEach(i => {
-    const u = r.units[i], me = u[0] === r.hero, [x,y] = pos[i], color = me ? "#ffd23f" : "#ff4d5e", out = dead(i);
+    const u = r.units[i], me = u[0] === r.hero, [x,y] = pos[i], color = me ? "#ffd23f" : "#ff4d5e", kill = r.kills.find(k => k[1] === i);
     if (blind && !me) return;
-    if (!out) line(P(u[1],u[2]), P(x,y), me ? "rgba(255,210,63,.55)" : "rgba(255,77,94,.45)", 2);
-    if (out) { const p = P(x,y,1); line([p[0]-9,p[1]-9],[p[0]+9,p[1]+9],"#6b739f",4); line([p[0]+9,p[1]-9],[p[0]-9,p[1]+9],"#6b739f",4); return; }
-    ring(x,y,me?4.6:3.4,color,2,me?"rgba(255,210,63,.25)":"rgba(255,77,94,.2)");
-    if (me) ring(x,y,6+Math.sin(now/220),"rgba(255,210,63,.5)",1.5);
-    const h = me?11:8.5, base = P(x,y), tip = P(x,y,h), w = (me?1.7:1.3)*base[2];
-    const beam = g.createLinearGradient(0,base[1],0,tip[1]); beam.addColorStop(0,color); beam.addColorStop(1,"rgba(255,255,255,.85)");
-    g.shadowColor = color; g.shadowBlur = 18; g.fillStyle = beam;
-    g.beginPath(); g.moveTo(base[0]-w,base[1]); g.lineTo(tip[0]-w*.45,tip[1]); g.lineTo(tip[0]+w*.45,tip[1]); g.lineTo(base[0]+w,base[1]); g.fill();
-    g.beginPath(); g.arc(tip[0],tip[1]-w*.7,w*.9,0,7); g.fillStyle = color; g.fill(); g.shadowBlur = 0;
-    label(me ? "LONE PLAYER" : "ENEMY", P(x,y,h+5), color, Math.max(10, base[2]*(me?2.8:2.2)));
+    const hitAge = replaying && kill ? (calm ? (prog >= kill[2] ? 4.5 : -1) : (prog-kill[2])*replayDuration) : -1;
+    const fallen = kill ? Math.max(0,Math.min(1,(hitAge-.1)/.48)) : (prog>=1 && u[5] ? 1 : 0), out = kill ? hitAge>=.58 : prog>=1 && u[5];
+    let aim = 0;
+    if (replaying && !calm) for (const k of r.kills) if (k[0] === i) {
+      const age = (prog-k[2])*replayDuration;
+      aim = Math.max(aim,Math.max(0,Math.min(1,(age+.34)/.2,(.34-age)/.14)));
+    }
+    const distance = Math.hypot(u[3]-u[1],u[4]-u[2]);
+    const walking = replaying && !out && distance > 1 ? Math.min(1,distance/8) : 0;
+    if (hitAge < 0) line(P(u[1],u[2]), P(x,y), me ? "rgba(255,210,63,.55)" : "rgba(255,77,94,.45)", 2);
+    if (!out && fallen < 1) ring(x,y,me?4.6:3.4,color,2,me?"rgba(255,210,63,.25)":"rgba(255,77,94,.2)");
+    if (me && !out) ring(x,y,6+Math.sin(now/220),"rgba(255,210,63,.5)",1.5);
+    const h = me?11:8.5, base = P(x,y), dir = x < 50 ? 1 : -1;
+    const muzzle = drawRobot(base,me,dir,{walk:walking,aim,hit:hitAge>=0?Math.max(0,1-hitAge/.2):0,down:fallen,clock:now/1000});
+    muzzles[i] = muzzle;
+    label(me ? "LONE PLAYER" : "ENEMY", P(x,y,h+5-fallen*3), color, Math.max(10, base[2]*(me?2.8:2.2)));
   });
   if (blind) label("ENEMIES HIDDEN. REMEMBER WHERE THEY WERE", [W/2, H*.27], "#9aa3d4", Math.max(11, Math.min(18, W/34)));
-  if (mode === "replay") {
+  if (replayMode) {
     r.kills.forEach((k,j) => {
-      const age = (prog - k[2]) * 4.5; if (age < 0 || age > .8) return;
-      const v = pos[k[1]];
-      if (k[0] >= 0) { g.shadowColor = "#fff"; g.shadowBlur = 20; line(P(...pos[k[0]],6), P(...v,5), `rgba(255,255,255,${1-age/.8})`, 4); g.shadowBlur = 0; }
-      ring(v[0],v[1],3+age*18,`rgba(255,255,255,${1-age/.8})`,4);
+      const age = calm ? (prog >= k[2] ? 4.5 : -1) : (prog-k[2])*replayDuration;
+      if (age < 0 || age > .62) return;
+      const victim = P(...pos[k[1]],5.2), hit = age/.62;
+      if (k[0] >= 0 && muzzles[k[0]]) {
+        const from = muzzles[k[0]], travel = Math.min(1,age/.22), tail = Math.max(0,travel-.14);
+        const bolt = t => [from[0]+(victim[0]-from[0])*t,from[1]+(victim[1]-from[1])*t];
+        if (age < .24) {
+          const a = bolt(tail), b = bolt(travel); g.save(); g.globalAlpha = 1-age/.38;
+          g.shadowColor = "#fff4a8"; g.shadowBlur = 16; line(a,b,"#ffd85b",6); line(a,b,"#fff",2);
+          const end = bolt(travel); g.beginPath(); g.arc(end[0],end[1],4,0,7); g.fillStyle = "#fff"; g.fill(); g.restore();
+        }
+        if (age < .13) {
+          const flashAt = from, radius = (1-age/.13)*9; g.save(); g.globalAlpha = 1-age/.13;
+          g.shadowColor = "#fff3a0"; g.shadowBlur = 18; g.fillStyle = "#fff";
+          g.beginPath(); g.arc(flashAt[0],flashAt[1],3+radius*.2,0,7); g.fill();
+          for (let p=0;p<6;p++) { const a=p*Math.PI/3, inner=radius*.35, outer=radius; line([flashAt[0]+Math.cos(a)*inner,flashAt[1]+Math.sin(a)*inner],[flashAt[0]+Math.cos(a)*outer,flashAt[1]+Math.sin(a)*outer],"#ffe889",2.5); }
+          g.restore();
+        }
+      }
+      const spark = P(...pos[k[1]],5.2), reach = 3+hit*11;
+      g.save(); g.globalAlpha = 1-hit; g.shadowColor = "#fff2a1"; g.shadowBlur = 12;
+      for (let p=0;p<7;p++) {
+        const a=p*Math.PI*2/7+j*.73, inner=reach*.35, outer=reach+(p%3)*2;
+        line([spark[0]+Math.cos(a)*inner,spark[1]+Math.sin(a)*inner],[spark[0]+Math.cos(a)*outer,spark[1]+Math.sin(a)*outer],p%2?"#ffb84d":"#fff",2.5);
+      }
+      ring(pos[k[1]][0],pos[k[1]][1],2+hit*12,`rgba(255,255,255,${1-hit})`,2);
+      g.restore();
       if (!fired.has(j)) { fired.add(j); tone(900,.12,"sawtooth",.25,80); tone(120,.35,"square",.2,40); }
     });
-    if (prog >= 1) verdict();
+    if (prog >= 1 && mode === "replay") verdict();
   }
 }
 
@@ -177,7 +272,7 @@ function draw(now) {
 const shout = (text, color) => { flash.innerHTML = `<span style="color:var(--${color})">${text}</span>`; };
 const boardHtml = () => board.length ? "<ol>" + board.map((r,i) => `<li><span>${i+1}. ${String(r.name).replace(/[<>&]/g,"")}</span><span>${+r.score}</span></li>`).join("") + "</ol>" : "";
 function home() {
-  clearTimeout(idle); deck = null; mode = "home"; scene = ROUNDS[0]; flash.innerHTML = "";
+  clearTimeout(idle); if (booth) clearTimeout(booth.pollTimer); booth = null; deck = null; mode = "home"; scene = ROUNDS[0]; flash.innerHTML = "";
   top_.innerHTML = ""; bottom.innerHTML = "";
   const rules = $("rules"); rules.hidden = false; rules.scrollTop = 0;
   rules.innerHTML = `<div class="wrap"><h1>Call the <em>clutch</em></h1><p>One player left. A whole team against them. Can they pull it off?</p>
@@ -192,15 +287,121 @@ function home() {
       <li>If the <b>enemy</b> set it, beating them is not enough. The lone player must also switch it off.</li>
       <li>If the <b>lone player's</b> team set it, time is on their side.</li>
       <li>Check the distances: who can reach the bomb in time?</li></ul></div></div>
-    <button class="go" id="start">Play</button>${boardHtml()}</div>`;
+    <div class="row"><button class="go" id="start">Play</button>${location.protocol === "file:" ? "" : `<button id="booth-start">Booth vs You</button>`}</div>${boardHtml()}</div>`;
   $("start").onclick = () => {
     try { ac = ac || new AudioContext(); ac.resume(); } catch (e) {}
     rules.hidden = true; deck = makeDeck(); n = score = streak = 0; round();
   };
+  const boothStart = $("booth-start");
+  if (boothStart) boothStart.onclick = startBooth;
+}
+function boothStory(r) {
+  const e = r.units.filter(u => u[0] !== r.hero).length, who = e === 1 ? "the enemy" : `all ${e} enemies`;
+  return r.hero === "a"
+    ? (r.planted ? `Their bomb is set. It blows in about <b>${r.left}s</b>. They win if it blows, or if they knock out ${who}.` : `About <b>${r.left}s</b> left to set the bomb or knock out ${who}.`)
+    : (r.planted ? `The enemy bomb is ticking. About <b>${r.left}s</b> to switch it off.` : `Survive about <b>${r.left}s</b> without letting them set a bomb, or knock out ${who}.`);
+}
+function boothError(message) {
+  if (booth) clearTimeout(booth.pollTimer);
+  booth = null; mode = "home"; $("rules").hidden = true;
+  top_.innerHTML = `<h2>Booth unavailable</h2><p>${message}</p>`;
+  bottom.innerHTML = `<button class="go" id="booth-back">Back</button>`;
+  $("booth-back").onclick = home;
+}
+async function startBooth() {
+  const button = $("booth-start"); if (button) button.disabled = true;
+  try {
+    try { ac = ac || new AudioContext(); ac.resume(); } catch (e) {}
+    const response = await fetch("/api/rooms",{method:"POST"});
+    if (!response.ok) throw new Error("Room creation failed");
+    const room = await response.json();
+    booth = {roomCode:room.roomCode,screenToken:room.screenToken,phase:null,roundNumber:0,pollTimer:null,polling:false,rendered:false};
+    $("rules").hidden = true; top_.innerHTML = "<h2>Opening booth</h2><p>Preparing this room's vote...</p>";
+    bottom.innerHTML = ""; mode = "booth-vote"; scene = ROUNDS[0]; pollBooth();
+  } catch (error) { boothError("Start the booth server and try again."); }
+}
+async function pollBooth() {
+  const active = booth;
+  if (!active || active.polling) return;
+  active.polling = true;
+  try {
+    const response = await fetch(`/api/rooms/${active.roomCode}/screen`,{headers:{"x-room-screen-token":active.screenToken}});
+    if (response.status === 404) { boothError("This room has ended. Start a new booth to continue."); return; }
+    if (!response.ok) throw new Error("Screen update failed");
+    const data = await response.json();
+    if (booth !== active) return;
+    const previous = active.phase, newRound = data.roundNumber !== active.roundNumber;
+    active.phase = data.phase; active.roundNumber = data.roundNumber; scene = data.round;
+    if (data.phase === "replay" && previous !== "replay") { t0 = performance.now(); fired = new Set(); }
+    mode = `booth-${data.phase}`;
+    if (!active.rendered || previous !== data.phase || newRound) { renderBooth(data); active.rendered = true; }
+    else updateBooth(data);
+  } catch (error) {
+    if (booth === active) {
+      const message = $("booth-message");
+      if (message) message.textContent = "Connection lost; trying to reconnect...";
+      else top_.innerHTML = "<h2>Reconnecting to booth...</h2>";
+    }
+  } finally {
+    active.polling = false;
+    if (booth === active) active.pollTimer = setTimeout(pollBooth,450);
+  }
+}
+function renderBooth(data) {
+  const r = data.round, e = r.units.filter(u => u[0] !== r.hero).length, votes = `${data.voteCount} vote${data.voteCount === 1 ? "" : "s"}`;
+  const percentages = data.percentages || {win:0,lose:0};
+  const meta = `<div class="meta"><span>Room <b>${data.roomCode}</b></span><span>Round ${data.roundNumber}</span></div>`;
+  if (data.phase === "voting") top_.innerHTML = `${meta}<h2>1 vs ${e}</h2><p>${boothStory(r)}</p>`;
+  else if (data.phase === "split") top_.innerHTML = `${meta}<h2>Crowd call</h2><p><b style="color:var(--gold)">They win ${percentages.win}%</b> &nbsp;·&nbsp; <b style="color:var(--red)">They lose ${percentages.lose}%</b></p>`;
+  else if (data.phase === "replay") top_.innerHTML = `${meta}<h2>Replay</h2><p>They win ${percentages.win}% &nbsp;·&nbsp; They lose ${percentages.lose}%</p>`;
+  else top_.innerHTML = `${meta}<h2>${r.answer === 0 ? "Clutch!" : "Down"}</h2><p>${r.why}</p><p class="dim">They win ${percentages.win}% · They lose ${percentages.lose}%</p>`;
+  const progress = data.phase === "voting" ? Math.max(0,Math.min(100,data.secondsLeft/data.durationSeconds*100)) : 0;
+  const note = data.phase === "voting" ? "Scan to cast one vote before time runs out." : data.phase === "split" ? "Voting is closed. Replay starts shortly." : data.phase === "replay" ? "Your calls are in. Watch the replay." : "Ready for another round?";
+  bottom.innerHTML = `<div class="booth-panel"><img src="${data.qrCode}" alt="Scan to vote in room ${data.roomCode}"><div class="booth-info">
+    <p class="dim">BOOTH VS YOU · ROOM</p><p class="booth-code">${data.roomCode}</p>
+    ${data.phase === "voting" ? `<div class="timer" id="booth-timer"><div><i id="booth-progress" style="width:${progress}%"></i></div><span id="booth-seconds">${data.secondsLeft}s</span></div>` : `<p class="dim">${data.phase === "split" ? "VOTING CLOSED" : data.phase === "replay" ? "REPLAY IN PROGRESS" : "ROUND COMPLETE"}</p>`}
+    <p class="booth-count" id="booth-votes">${votes}</p><p class="dim" id="booth-message">${note}</p>
+    <div class="booth-actions">${data.phase === "voting" ? `<button id="simulate-crowd">Simulate crowd</button>` : ""}${data.phase === "done" ? `<button class="go" id="next-booth">Next round</button>` : ""}<button id="end-booth">End booth</button></div>
+  </div></div>`;
+  const simulate = $("simulate-crowd"); if (simulate) simulate.onclick = simulateCrowd;
+  const next = $("next-booth"); if (next) next.onclick = nextBoothRound;
+  $("end-booth").onclick = home;
+}
+function updateBooth(data) {
+  const count = $("booth-votes"); if (count) count.textContent = `${data.voteCount} vote${data.voteCount === 1 ? "" : "s"}`;
+  const seconds = $("booth-seconds"); if (seconds) seconds.textContent = `${data.secondsLeft}s`;
+  const progress = $("booth-progress"); if (progress) progress.style.width = `${Math.max(0,Math.min(100,data.secondsLeft/data.durationSeconds*100))}%`;
+}
+async function simulateCrowd() {
+  const active = booth, button = $("simulate-crowd"); if (!active || !button) return;
+  button.disabled = true;
+  try {
+    const response = await fetch(`/api/rooms/${active.roomCode}/simulate`,{method:"POST",headers:{"Content-Type":"application/json","x-room-screen-token":active.screenToken},body:JSON.stringify({count:25})});
+    const data = await response.json();
+    if (!response.ok) throw new Error("Simulation unavailable");
+    const message = $("booth-message"); if (message) message.textContent = `Added ${data.added} simulated voters.`;
+  } catch (error) {
+    const message = $("booth-message"); if (message) message.textContent = "Could not add simulated voters.";
+  } finally {
+    const current = $("simulate-crowd"); if (booth === active && current) current.disabled = false;
+  }
+}
+async function nextBoothRound() {
+  const active = booth, button = $("next-booth"); if (!active || !button) return;
+  button.disabled = true;
+  try {
+    const response = await fetch(`/api/rooms/${active.roomCode}/next`,{method:"POST",headers:{"x-room-screen-token":active.screenToken}});
+    if (!response.ok) throw new Error("Next round unavailable");
+    active.phase = null; active.roundNumber = 0;
+    if (!active.polling) { clearTimeout(active.pollTimer); pollBooth(); }
+  } catch (error) {
+    const message = $("booth-message"); if (message) message.textContent = "Could not start the next round.";
+    const current = $("next-booth"); if (current) current.disabled = false;
+  }
 }
 // One round per level, win or loss picked at random, sometimes mirrored so it can't be memorised.
 function makeDeck() {
-  const used = new Set(), pool = REAL.length ? REAL : ROUNDS, any = a => a[Math.random()*a.length|0];
+  const used = new Set(), pool = ROUNDS, any = a => a[Math.random()*a.length|0];
   return LEVELS.map(L => {
     const want = Math.random() < .5 ? 0 : 1, fits = r => !used.has(r) && L.enemies.includes(foes(r));
     let list = pool.filter(r => fits(r) && r.answer === want);
