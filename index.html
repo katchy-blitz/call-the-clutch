@@ -69,17 +69,19 @@ button:disabled{opacity:.55;cursor:wait}
 .mode-rules{width:min(100%,760px);border-top:1px solid #2a3266;padding-top:16px}
 .mode-rules summary{cursor:pointer;color:var(--cyan);font:700 1rem var(--disp);text-transform:uppercase}
 .clutch-panel{width:min(100%,760px);padding:10px 12px;background:rgba(7,10,26,.88);border:1px solid #2a3266}
-.clutch-meters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:8px;text-align:left}
+.clutch-meters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:8px;text-align:left}
 .clutch-meter{font:700 .95rem var(--disp);text-transform:uppercase;color:var(--dim)}
 .clutch-meter b{float:right;color:var(--fg);font-variant-numeric:tabular-nums}
 .meter-track{height:9px;margin-top:4px;background:#1c2450;overflow:hidden}
 .meter-track i{display:block;height:100%;background:var(--cyan);transition:width .2s ease}
 .clutch-meter.health .meter-track i{background:var(--gold)}
-.clutch-meter.noise .meter-track i{background:var(--red)}
+.clutch-meter.turns .meter-track i{background:var(--cyan)}
 .clutch-clock{margin:8px auto;width:min(100%,380px)}
 .move-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px;width:100%}
 .move-choice{padding:10px 8px;font-size:1.08rem;line-height:1.1}
+.move-choice strong{display:block}
 .move-choice small{display:block;margin-top:4px;font:400 .72rem/1.2 var(--body);text-transform:none;color:var(--dim)}
+.beats-chip{display:inline-block;margin-top:5px;padding:2px 6px;border:1px solid #57618f;border-radius:999px;color:var(--cyan);font:700 .62rem var(--body);text-transform:uppercase;letter-spacing:.04em}
 .move-choice:disabled{filter:saturate(.35)}
 .move-choice.suggested{border-color:var(--gold);box-shadow:0 0 14px rgba(255,210,63,.28)}
 .move-choice.move-objective{grid-column:1/-1;background:#17323a;border-color:var(--cyan);font-size:1.25rem}
@@ -98,6 +100,11 @@ details.mode-rules ul{margin:8px auto;padding-left:22px;max-width:60ch}
 .clutch-intro{width:min(100%,640px);padding:16px 20px;background:rgba(7,10,26,.94);border:1px solid #2a3266;text-align:left}
 .clutch-intro h2{text-align:center;margin-bottom:12px}
 .clutch-intro ul{margin:8px 0 0;padding-left:22px;display:flex;flex-direction:column;gap:8px}
+.counter-table{width:100%;margin:8px 0;border-collapse:collapse;font-size:.84rem}
+.counter-table th,.counter-table td{padding:5px 6px;border:1px solid #2a3266;text-align:left}
+.counter-table th{color:var(--cyan);font:700 .75rem var(--disp);text-transform:uppercase}
+.counter-table td:first-child{font-weight:600}
+.plan-chip{font-weight:700;color:var(--gold)}
 @media(prefers-reduced-motion:reduce){#flash span{animation-duration:.01s;animation-fill-mode:none}}
 @media(max-width:640px){.booth-panel{gap:10px;padding:8px}.booth-panel img{width:96px}.booth-info{text-align:center}.booth-actions{justify-content:center}.booth-actions button{font-size:1rem;padding:10px 12px}}
 @media(max-width:520px){.clutch-panel{padding:8px}.clutch-meters{gap:6px}.clutch-meter{font-size:.75rem}.meter-track{height:7px}.move-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.move-choice{font-size:1rem;padding:9px 5px}}
@@ -135,7 +142,9 @@ body.clutch-layout #bottom{grid-row:4;max-height:34vh}
 body.clutch-layout .move-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
 body.clutch-layout .move-choice{padding:7px 3px;font-size:.9rem}
 body.clutch-layout .move-choice small{font-size:.64rem;line-height:1.05}
+body.clutch-layout .beats-chip{font-size:.58rem;margin-top:3px;padding:2px 4px}
 }
+@media(max-width:640px){.clutch-intro{padding:12px}.counter-table{font-size:.72rem}.counter-table th,.counter-table td{padding:4px 3px}}
 </style>
 <div id="stage">
   <canvas id="arena" role="img" aria-label="Arena seen from above and behind"></canvas>
@@ -207,9 +216,29 @@ function roundBox(x,y,w,h,r,fill,stroke,lw=.16) {
   g.fillStyle = fill; g.fill();
   if (stroke) { g.lineWidth = lw; g.strokeStyle = stroke; g.stroke(); }
 }
+function drawPlanBadge(text,position,color) {
+  const point = P(position[0],position[1],30), fontSize = Math.max(12,Math.min(18,point[2]*2.2)), maxWidth = Math.min(220,W-20);
+  g.save(); g.font = `700 ${fontSize}px "Chakra Petch",system-ui`;
+  const lines = [];
+  for (const word of text.split(" ")) {
+    const current = lines.length ? `${lines[lines.length-1]} ${word}` : word;
+    if (g.measureText(current).width > maxWidth-20 && lines.length) lines.push(word);
+    else if (lines.length) lines[lines.length-1] = current;
+    else lines.push(word);
+  }
+  const width = Math.min(maxWidth,Math.max(48,Math.max(...lines.map(lineText => g.measureText(lineText).width))+18));
+  const height = lines.length*fontSize*1.12+12, left = point[0]-width/2, top = point[1]-height;
+  roundBox(left,top,width,height,7,"rgba(7,10,26,.94)",color,1.5);
+  g.textAlign = "center"; g.textBaseline = "middle"; g.lineWidth = 3; g.lineJoin = "round"; g.strokeStyle = "#070a1a"; g.fillStyle = color;
+  lines.forEach((lineText,index) => {
+    const y = top+6+fontSize*.56+index*fontSize*1.12;
+    g.strokeText(lineText,point[0],y); g.fillText(lineText,point[0],y);
+  });
+  g.restore();
+}
 function drawRobot(base, me, dir, pose={}) {
-  const {walk=0,aim=0,hit=0,down=0,clock=0} = pose;
-  const scale = base[2], size = me ? 1.13 : 1, bodyAngle = down*1.35-hit*.14;
+  const {walk=0,aim=0,hit=0,down=0,clock=0,size:scaleFactor=1} = pose;
+  const scale = base[2], size = (me ? 1.13 : 1)*scaleFactor, bodyAngle = down*1.35-hit*.14;
   const tint = color => {
     const n = parseInt(color.slice(1),16), gray = 132, f = down;
     return `rgb(${Math.round(((n>>16)&255)*(1-f)+gray*f)},${Math.round(((n>>8)&255)*(1-f)+gray*f)},${Math.round((n&255)*(1-f)+gray*f)})`;
@@ -297,7 +326,7 @@ function draw(now) {
     const [x,y] = r.charge, beat = (now/900)%1;
     ring(x,y,2+beat*9,`rgba(255,77,94,${1-beat})`,3);
     ring(x,y,2.4,"#fff",2,"#ff4d5e");
-    label("BOMB", P(x,y,-7), "#fff", Math.max(11, P(x,y)[2]*2.6));
+    label("SITE", P(x,y,-7), "#fff", Math.max(11, P(x,y)[2]*2.6));
   }
   const muzzles = [];
   r.units.map((u,i) => i).sort((a,b) => pos[a][1]-pos[b][1]).forEach(i => {
@@ -366,7 +395,7 @@ function drawClutchFrame(now) {
       timer.querySelector("i").style.width = `${secsLeft/clutchState.decisionSeconds*100}%`;
       timer.querySelector("span").textContent = `${Math.ceil(secsLeft)}s`;
     }
-    if (!practice && !clutchPauseStarted && !secsLeft) chooseClutchMove("hold",true);
+    if (!practice && !clutchPauseStarted && !secsLeft) chooseClutchMove("stand",true);
   } else if (mode === "clutch-animation" && clutchAnimation && now-clutchAnimation.started >= clutchAnimation.duration*1000) {
     finishClutchAnimation();
   }
@@ -381,43 +410,34 @@ function drawClutchArena(now,state=clutchState,animationState=clutchAnimation,an
   const interpolate = (from,to) => [from[0]+(to[0]-from[0])*progress,from[1]+(to[1]-from[1])*progress];
   const heroPosition = interpolate(before.hero.position,state.hero.position);
   const actors = [{id:"hero",me:true,position:heroPosition,status:state.health ? "active" : "down",hidden:false}];
-  const decoyEvent = events.find(event => event.type === "decoy");
   for (const enemy of state.enemies) {
-    if (enemy.hidden) continue;
-    if (enemy.status === "distracted" && !decoyEvent) continue;
     const old = before.enemies.find(item => item.id === enemy.id) || enemy;
-    let position = interpolate(old.position,enemy.position);
-    if (enemy.status === "distracted" && decoyEvent) {
-      const direction = decoyEvent.from[0] < 50 ? -1 : 1;
-      position = [decoyEvent.from[0]+direction*24*progress,decoyEvent.from[1]-12*progress];
-    }
-    actors.push({id:enemy.id,me:false,position,status:enemy.status,hidden:false,oldStatus:old.status});
+    actors.push({id:enemy.id,me:false,position:interpolate(old.position,enemy.position),status:enemy.status,hidden:false,oldStatus:old.status});
   }
   actors.sort((a,b) => a.position[1]-b.position[1]);
   const muzzles = {};
+  const totalHit = events.filter(event => event.type === "hit" && event.target === "hero").reduce((total,event) => total+event.damage,0);
+  const shake = !calm && animation && totalHit >= 30 && progress < .32 ? Math.sin(progress*36)*Math.min(1.5,totalHit/30)*8*(1-progress/.32) : 0;
+  g.save(); if (shake) g.translate(shake,Math.cos(progress*29)*shake*.45);
   for (const actor of actors) {
     const enemy = state.enemies.find(item => item.id === actor.id);
     const down = actor.me
       ? (state.health ? 0 : 1)
       : actor.status === "eliminated" ? (animation && actor.oldStatus === "active" ? progress : 1) : 0;
-    const aim = actor.me && events.some(event => event.type === "aim") ? Math.max(0,1-progress/.55) : 0;
+    const aim = actor.me && events.some(event => event.type === "shot" && event.from) ? Math.max(0,1-progress/.4) : 0;
     const hit = actor.me && events.some(event => event.type === "hit" && event.target === "hero") && progress < .55 ? 1-progress/.55 : 0;
-    const walk = animation && ((animation.move === "sprint" && actor.me) || actor.status === "distracted") ? 1-progress : 0;
+    const walk = animation && (actor.me && animation.move === "flank" || !actor.me && events.some(event => event.type === "enemy-move" && event.enemyId === actor.id)) ? 1-progress : 0;
     const base = P(actor.position[0],actor.position[1]);
-    muzzles[actor.id] = drawRobot(base,actor.me,actor.position[0] < 50 ? 1 : -1,{walk,aim,hit,down,clock:now/1000});
+    muzzles[actor.id] = drawRobot(base,actor.me,actor.position[0] < 50 ? 1 : -1,{walk,aim,hit,down,clock:now/1000,size:2.3});
     const color = actor.me ? "#ffd23f" : actor.status === "eliminated" ? "#8b91a2" : "#ff4d5e";
-    if (actor.status === "active" && !animation) ring(actor.position[0],actor.position[1],actor.me?5.8:3.6,color,2,actor.me?"rgba(255,210,63,.12)":null);
-    label(actor.me ? "LONE PLAYER" : actor.status === "eliminated" ? "POWERED DOWN" : "ENEMY",P(actor.position[0],actor.position[1],actor.me?16:13),color,Math.max(10,base[2]*(actor.me?2.8:2.2)));
+    if (actor.status === "active" && !animation) ring(actor.position[0],actor.position[1],actor.me?7:5,color,2,actor.me?"rgba(255,210,63,.12)":null);
+    label(actor.me ? "LONE PLAYER" : actor.status === "eliminated" ? "POWERED DOWN" : "ENEMY",P(actor.position[0],actor.position[1],20),color,Math.max(11,base[2]*(actor.me?3.2:2.8)));
+    if (enemy && actor.status === "active") {
+      const resolved = events.find(event => event.type === "plan-resolved" && event.enemyId === enemy.id);
+      const plan = resolved ? resolved.plan : clutchEngine.getEnemyPlan(enemy), info = clutchEngine.getEnemyPlanInfo(plan);
+      drawPlanBadge(info ? `${info.icon} ${info.label}` : "?",actor.position,"#ff9aaa");
+    }
   }
-
-  const siteColor = state.planted ? "#ff4d5e" : "#37e6ff";
-  ring(50,50,5.5,siteColor,2,state.planted?"rgba(255,77,94,.12)":"rgba(55,230,255,.1)");
-  const siteLabelPositions = [[50,40],[50,60],[40,50],[60,50]];
-  const siteLabelPosition = siteLabelPositions.reduce((best,candidate) => {
-    const distance = Math.min(...actors.map(actor => Math.hypot(candidate[0]-actor.position[0],candidate[1]-actor.position[1])));
-    return distance > best.distance ? {position:candidate,distance} : best;
-  },{position:siteLabelPositions[0],distance:-1}).position;
-  label(state.planted ? "BOMB" : "SITE",P(siteLabelPosition[0],siteLabelPosition[1],-7),"#fff",Math.max(10,P(50,50)[2]*2.1));
   if (animation) {
     for (const event of events) {
       if (event.type === "shot" && progress < .36 && muzzles.hero) {
@@ -428,13 +448,18 @@ function drawClutchArena(now,state=clutchState,animationState=clutchAnimation,an
       } else if (event.type === "enemy-fire" && progress < .3) {
         const from = P(event.position[0],event.position[1],5), to = P(heroPosition[0],heroPosition[1],5);
         g.save(); g.globalAlpha = 1-progress/.3; g.shadowColor = "#ff4d5e"; g.shadowBlur = 10;
-        line(from,to,"#ff7180",3); g.restore();
-      } else if (event.type === "decoy") {
-        ring(event.from[0],event.from[1],3+progress*15,`rgba(255,210,63,${1-progress})`,2);
+        line(from,to,"#ff7180",3); g.beginPath(); g.arc(from[0],from[1],5,0,7); g.fillStyle = "#fff2a1"; g.fill(); g.restore();
       }
     }
+    const hits = events.filter(event => event.type === "hit" && event.target === "hero");
+    hits.forEach((event,index) => {
+      const point = P(heroPosition[0],heroPosition[1],27+progress*9), rise = calm ? 0 : progress*34+index*3;
+      g.save(); g.globalAlpha = Math.max(0,1-progress*.9); g.font = `700 ${Math.max(18,Math.min(30,point[2]*4))}px "Chakra Petch",system-ui`;
+      g.textAlign = "center"; g.lineWidth = 5; g.strokeStyle = "#070a1a"; g.fillStyle = event.damage >= 30 ? "#ff596b" : "#ffe17b";
+      g.strokeText(`-${event.damage}`,point[0],point[1]-rise); g.fillText(`-${event.damage}`,point[0],point[1]-rise); g.restore();
+    });
   }
-  if (state.enemies.some(enemy => enemy.hidden)) label("ENEMIES HIDDEN · TRUST YOUR READ",[W/2,H*.28],"#9aa3d4",Math.max(11,Math.min(18,W/34)));
+  g.restore();
 }
 function drawBoothClutchFrame(now) {
   if (!booth || !booth.clutchState) return;
@@ -457,13 +482,13 @@ function home() {
     <div class="mode-options"><button id="start-guess">Guess the Clutch</button>${location.protocol === "file:" ? "" : `<button id="booth-start">Booth vs You</button>`}</div>
     <a class="how-to-play" id="how-to-play" href="#">How to play</a>
     <div class="cols"><div><h3>Be the Clutch · Rules</h3><ul>
-      <li>Choose <b>Peek</b>, <b>Hold</b>, <b>Sprint</b>, or your once-per-round <b>Decoy</b>.</li>
-      <li>At the bomb, <b>Place your bomb</b> or <b>Switch off their bomb</b> to finish the objective.</li>
-      <li>Watch <b>Time left</b>, <b>Health</b>, and <b>Noise</b> as each timed decision resolves.</li></ul></div>
+      <li>You are gold. Knock out every red enemy before Turns left reaches zero.</li>
+      <li>Read each enemy's plan, then pick one move that counters a plan.</li>
+      <li>Health and Turns left are your only round meters. The turn timer picks Stand and shoot if it runs out.</li></ul></div>
     <div><h3>Hints</h3><ul>
-      <li>Hold to quiet the arena and line up your next shot, but it burns time.</li>
-      <li>Use Decoy when several enemies are closing in; it only works once.</li>
-      <li>Mix quiet and loud moves. Repeating the same move lets enemies read you.</li></ul></div></div>
+      <li>One move counters every enemy showing the same plan.</li>
+      <li>Enemies sometimes repeat a plan once, so watch what they do.</li>
+      <li>A ? hides the plan until that enemy acts.</li></ul></div></div>
     <details class="mode-rules"><summary>Guess the Clutch · How to play</summary><ul>
       <li>Read the arena and call <b>They win</b> or <b>They lose</b> before the timer ends.</li>
       <li>Gold marks the lone player; red marks the enemies. Five levels get faster and tougher, with hidden enemies from level 4.</li>
@@ -505,14 +530,18 @@ function loadClutchStats() {
 }
 function showClutchIntro(onStart) {
   const rules = $("rules"); rules.hidden = false; rules.scrollTop = 0;
+  const config = clutchEngine.CLUTCH_DIFFICULTY_CONFIG;
+  const counterRows = Object.values(config.moves).map(move => `<tr><td>${move.label}</td><td>${config.plans[move.beats].counterLabel}</td><td>${config.plans[move.neutral].counterLabel}</td><td>${config.plans[move.loses].counterLabel}</td></tr>`).join("");
+  const damage = config.damage, turnTimes = config.levels.map(level => level.decisionSeconds).join("/");
   rules.innerHTML = `<div class="wrap"><h1>Be the <em>Clutch</em></h1><section class="clutch-intro" role="dialog" aria-labelledby="clutch-intro-title">
     <h2 id="clutch-intro-title">Your first round</h2>
-    <p>You are the gold robot, the last one left on your team.</p>
-    <p>To win the round, clear every enemy <b>and</b> finish the bomb job: place your bomb or switch off their bomb.</p>
-    <ul><li>Each turn, choose one move and watch <b>Time</b>, <b>Health</b> and <b>Noise</b>.</li>
-      <li>When Time reaches zero, the round ends. At zero Health, you lose.</li>
-      <li>More Noise makes enemies more likely to hit you and can reveal hidden enemies; low Noise keeps attention down.</li>
-      <li>Winning earns a round bonus. Remaining Health and Time add points, and consecutive wins earn a streak bonus.</li></ul>
+    <p>You are the gold robot, last one left on your team. Knock out every red enemy before <b>Turns left</b> reaches zero.</p>
+    <p>Read the plan over each enemy. Choose one move; it counters every enemy with that plan.</p>
+    <table class="counter-table"><thead><tr><th>Move</th><th>Beats · ${damage.beaten}</th><th>Neutral · ${damage.neutral}</th><th>Loses · ${damage.losing}</th></tr></thead><tbody>
+      ${counterRows}
+    </tbody></table>
+    <p><b>Health</b> at zero or <b>Turns left</b> at zero means a loss. Each turn has ${turnTimes} seconds by level; if it runs out, Stand and shoot plays.</p>
+    <p>Points = round win bonus + Health left + Turns left + win-streak bonus.</p>
   </section><button class="go" id="start-clutch-intro">Start</button></div>`;
   $("start-clutch-intro").onclick = () => {
     clutchIntroSeen = true;
@@ -545,8 +574,8 @@ function startClutchRound() {
   beginClutchDecision();
 }
 const clutchTutorialSteps = [
-  {selector:".clutch-meters",text:"Time is what you have left. Health is how much you can take. Noise shows how loud you are."},
-  {selector:".move-grid",text:"Peek takes a risky shot. Hold stays quiet but costs time. Sprint moves fast and makes noise. Decoy pulls one enemy away. Place your bomb or switch off their bomb to finish the job. Repeating moves can draw enemy fire."}
+  {selector:".clutch-meters",text:"Health is what you can take. Turns left is how many chances remain."},
+  {selector:".move-grid",text:"Read the plan above each red robot. Pick the move that beats the plan; when plans differ, choose who to counter."}
 ];
 function saveClutchTutorialSeen() {
   clutchTutorialSeen = true;
@@ -579,18 +608,17 @@ async function advanceClutchTutorial(skip) {
   renderClutchDecision();
 }
 function clutchMeta() {
-  const moment = Math.min(clutchState.maxMoments,Math.max(0,clutchState.moment+1));
-  return `<div class="meta clutch-meta"><span>Level ${clutchLevel}/5</span><span>Moment ${moment}/${clutchState.maxMoments}</span><span>Streak <b>${clutchStreak}</b></span></div>`;
+  const turn = mode === "clutch-decision" ? Math.min(clutchState.maxTurns,clutchState.turn+1) : Math.max(1,clutchState.turn);
+  return `<div class="meta clutch-meta"><span>Level ${clutchLevel}/5</span><span>Turn ${turn}/${clutchState.maxTurns}</span><span>Streak <b>${clutchStreak}</b></span></div>`;
 }
 function clutchMeters(state=clutchState) {
   const meters = [
-    {name:"Time left",value:state.secondsLeft,max:state.maxSeconds,className:"time"},
     {name:"Health",value:state.health,max:state.maxHealth,className:"health"},
-    {name:"Noise",value:state.noise,max:clutchConfig.maxNoise,className:"noise"}
+    {name:"Turns left",value:state.turnsLeft,max:state.maxTurns,className:"turns"}
   ];
   return `<div class="clutch-meters">${meters.map(meter => {
     const percent = Math.max(0,Math.min(100,meter.value/meter.max*100));
-    const value = meter.className === "time" ? `${Math.ceil(meter.value)}s` : `${Math.round(meter.value)}%`;
+    const value = meter.className === "turns" ? Math.max(0,Math.floor(meter.value)) : `${Math.round(meter.value)}`;
     return `<div class="clutch-meter ${meter.className}" role="meter" aria-label="${meter.name}" aria-valuemin="0" aria-valuemax="${meter.max}" aria-valuenow="${Math.round(meter.value)}"><span>${meter.name}</span><b>${value}</b><div class="meter-track"><i style="width:${percent}%"></i></div></div>`;
   }).join("")}</div>`;
 }
@@ -607,45 +635,42 @@ function renderClutchDecision() {
   const state = clutchState, legal = clutchEngine.getLegalMoves(state);
   const practice = clutchPracticeActive && state.moment === 0;
   const active = state.enemies.filter(enemy => enemy.status === "active").length;
-  const objective = legal.find(move => move === "plant" || move === "defuse");
-  const buttons = objective ? [objective,...legal.filter(move => move !== objective)] : legal;
   const suggested = clutchLevel <= 2 ? clutchEngine.getSuggestedMove(state) : null;
-  const enemySummary = active ? `${active} ${active === 1 ? "enemy" : "enemies"} active` : "No enemies remain";
-  top_.innerHTML = `<p class="clutch-goal">${practice ? "Try any move. Nothing is lost." : clutchEngine.getGoal(state)}</p>${clutchMeta()}<h2>${practice ? "Practice move" : "Choose your move"}</h2><p>${practice ? "This untimed turn is just for trying a move." : enemySummary}</p>`;
+  top_.innerHTML = `<p class="clutch-goal">${clutchEngine.getGoal(state)}</p>${clutchMeta()}<h2>${practice ? "Practice turn" : "Choose your move"}</h2><p>${practice ? "Try any move. Nothing is lost." : `Read the plan above each of the ${active} living ${active === 1 ? "enemy" : "enemies"}.`}</p>`;
   bottom.innerHTML = `<div class="clutch-panel">${clutchMeters()}
     ${practice ? `<p class="clutch-note">UNTIMED PRACTICE</p>` : `<div class="timer clutch-clock" id="clutch-decision-timer"><div><i style="width:100%"></i></div><span>${state.decisionSeconds}s</span></div>`}
-    <div class="move-grid">${buttons.map(move => {
-      const info = clutchMoveInfo[move], isSuggested = move === suggested, isObjective = move === objective;
-      return `<button class="move-choice${isSuggested ? " suggested" : ""}${isObjective ? " move-objective" : ""}" data-move="${move}" ${clutchTutorialStep >= 0 ? "disabled" : ""} aria-label="${info.label}: ${info.hint}">${info.label}${isSuggested ? `<span class="good-choice">Good choice</span>` : ""}<small>${info.hint}</small></button>`;
-    }).join("")}</div>${clutchFeedback ? `<p class="clutch-note" role="status">${clutchFeedback}</p>` : ""}${practice ? "" : `<p class="clutch-note">No choice by zero? Hold is selected automatically.</p>`}</div>`;
+    <div class="move-grid">${legal.map(move => {
+      const info = clutchMoveInfo[move], isSuggested = move === suggested;
+      return `<button class="move-choice${isSuggested ? " suggested" : ""}" data-move="${move}" ${clutchTutorialStep >= 0 ? "disabled" : ""} aria-label="${info.label}: ${info.description}; ${info.chip}"><strong>${info.label}</strong>${isSuggested ? `<span class="good-choice">Good choice</span>` : ""}<small>${info.description}</small><span class="beats-chip">${info.chip}</span></button>`;
+    }).join("")}</div>${clutchFeedback ? `<p class="clutch-note" role="status">${clutchFeedback}</p>` : ""}${practice ? "" : `<p class="clutch-note">No choice by zero? Stand and shoot plays automatically.</p>`}</div>`;
   bottom.querySelectorAll("[data-move]").forEach(button => button.onclick = () => chooseClutchMove(button.dataset.move));
 }
 function chooseClutchMove(move,timedOut=false) {
   if (mode !== "clutch-decision" || !clutchState) return;
   const legal = clutchEngine.getLegalMoves(clutchState);
-  if (!legal.includes(move)) move = "hold";
+  if (!legal.includes(move)) move = "stand";
   const practice = clutchPracticeActive && clutchState.moment === 0;
   const before = clutchState, result = clutchEngine.resolveMove(practice ? JSON.parse(JSON.stringify(before)) : before,move);
   clutchFeedback = `${practice ? "Practice only: " : ""}${clutchEngine.describeMoveResult(before,move,result)}`;
   clutchState = result.state; clutchAnimation = {before,events:result.events,move,started:performance.now(),duration:calm?.04:1.05};
   mode = "clutch-animation"; t0 = clutchAnimation.started; secsLeft = 0;
   renderClutchAnimation(move,result.events);
-  if (!timedOut) tone(move === "peek" ? 390 : move === "sprint" ? 170 : 260,.16,"triangle",.16,move === "peek" ? 720 : 120);
+  if (!timedOut) tone(move === "stand" ? 390 : move === "flank" ? 170 : 260,.16,"triangle",.16,move === "stand" ? 720 : 120);
 }
 function renderClutchAnimation(move) {
   if (clutchPracticeActive) {
-    top_.innerHTML = `<p class="clutch-goal">Practice only · Nothing is lost.</p><div class="meta clutch-meta"><span>Level ${clutchLevel}/5</span><span>Practice turn</span><span>Streak <b>${clutchStreak}</b></span></div><h2>${clutchMoveInfo[move].label}</h2><p role="status">${clutchFeedback}</p>`;
+    top_.innerHTML = `<p class="clutch-goal">${clutchEngine.getGoal(clutchPracticeBase)}</p><div class="meta clutch-meta"><span>Level ${clutchLevel}/5</span><span>Practice turn</span><span>Streak <b>${clutchStreak}</b></span></div><h2>${clutchMoveInfo[move].label}</h2><p>Try any move. Nothing is lost.</p><p role="status">${clutchFeedback}</p>`;
     bottom.innerHTML = `<div class="clutch-panel">${clutchMeters()}<p class="clutch-note">This is a practice result. Your real meters and score will not change.</p></div>`;
     return;
   }
   top_.innerHTML = `<p class="clutch-goal">${clutchEngine.getGoal(clutchState)}</p>${clutchMeta()}<h2>${clutchMoveInfo[move].label}</h2><p role="status">${clutchFeedback}</p>`;
-  bottom.innerHTML = `<div class="clutch-panel">${clutchMeters()}<p class="clutch-note">Resolving moment ${clutchState.moment} of ${clutchState.maxMoments}…</p></div>`;
+  bottom.innerHTML = `<div class="clutch-panel">${clutchMeters()}<p class="clutch-note">Resolving turn ${clutchState.turn} of ${clutchState.maxTurns}…</p></div>`;
 }
 function finishClutchAnimation() {
   clutchAnimation = null;
   if (clutchPracticeActive) {
     clutchState = clutchPracticeBase; clutchPracticeBase = null; clutchPracticeActive = false;
-    clutchFeedback = "Practice complete. Your Time, Health, Noise and score are unchanged.";
+    clutchFeedback = "Practice complete. Your Health, Turns left and score are unchanged.";
     beginClutchDecision(); return;
   }
   if (clutchState.complete) finishClutchRound();
@@ -661,8 +686,8 @@ function finishClutchRound() {
 function renderClutchResult() {
   document.body.classList.add("clutch-result-layout");
   const last = clutchLevel === clutchConfig.levels.length, result = clutchState.won ? "Round won" : "Round lost";
-  top_.innerHTML = `<p class="clutch-goal">${clutchEngine.getGoal(clutchState)}</p>${clutchMeta()}<h2>${result}</h2><p>Health ${Math.round(clutchState.health)} · Time ${Math.ceil(clutchState.secondsLeft)}s · Noise ${Math.round(clutchState.noise)}</p>
-    <p>Round score <b>${clutchRoundScore.total}</b> · Streak bonus <b>${clutchRoundScore.streakBonus}</b></p><p class="dim" id="clutch-pro-stats">Loading professional stats…</p>${last ? `<h2>Final score ${clutchRunScore}</h2>` : `<p class="dim">Run total: ${clutchRunScore}</p>`}`;
+  top_.innerHTML = `<p class="clutch-goal">${clutchEngine.getGoal(clutchState)}</p>${clutchMeta()}<h2>${result}</h2><p>Health ${Math.round(clutchState.health)} · Turns left ${clutchState.turnsLeft}</p>
+    <p>Round score <b>${clutchRoundScore.total}</b> · Win bonus ${clutchRoundScore.result} · Health points ${clutchRoundScore.health} · Turns points ${clutchRoundScore.turns} · Streak bonus ${clutchRoundScore.streakBonus}</p><p class="dim" id="clutch-pro-stats">Loading professional stats…</p>${last ? `<h2>Final score ${clutchRunScore}</h2>` : `<p class="dim">Run total: ${clutchRunScore}</p>`}`;
   bottom.innerHTML = `<div class="clutch-panel">${clutchMeters()}<button class="go" id="clutch-next">${last ? "Choose a mode" : `Level ${clutchLevel+1}`}</button></div>`;
   $("clutch-next").onclick = () => {
     if (last) home();
@@ -672,9 +697,7 @@ function renderClutchResult() {
 async function updateClutchStats() {
   const state = clutchState, level = clutchLevel, element = $("clutch-pro-stats");
   if (!state || !element) return;
-  const seconds = state.maxSeconds;
-  const timeBucket = seconds < 15 ? "0-14" : seconds < 30 ? "15-29" : seconds < 60 ? "30-59" : "60+";
-  const situation = {side:state.side === "a" ? "attacker" : "defender",enemies:state.enemies.length,planted:state.startingPlanted,timeBucket};
+  const situation = {enemies:state.enemies.length,timeBucket:clutchEngine.getTimeBucket(state.maxTurns)};
   const stats = await loadClutchStats();
   if (mode !== "clutch-result" || clutchState !== state || clutchLevel !== level) return;
   const result = clutchEngine.lookupSituationStats(stats,situation);
@@ -683,10 +706,8 @@ async function updateClutchStats() {
   else element.textContent = "Professional stats unavailable.";
 }
 function boothStory(r) {
-  const e = r.units.filter(u => u[0] !== r.hero).length, who = e === 1 ? "the enemy" : `all ${e} enemies`;
-  return r.hero === "a"
-    ? (r.planted ? `Their bomb is set. It blows in about <b>${r.left}s</b>. They win if it blows, or if they knock out ${who}.` : `About <b>${r.left}s</b> left to set the bomb or knock out ${who}.`)
-    : (r.planted ? `The enemy bomb is ticking. About <b>${r.left}s</b> to switch it off.` : `Survive about <b>${r.left}s</b> without letting them set a bomb, or knock out ${who}.`);
+  const enemies = r.units.filter(unit => unit[0] !== r.hero).length;
+  return `The gold robot is outnumbered ${enemies} to 1 with about <b>${r.left}s</b> left. Vote whether they win the round.`;
 }
 function boothError(message) {
   if (booth) clearTimeout(booth.pollTimer);
@@ -762,33 +783,31 @@ async function pollBooth() {
   }
 }
 function boothClutchMeta(data) {
-  return `<div class="meta"><span>Room <b>${data.roomCode}</b></span><span>Level ${data.roundNumber}/5</span><span>Moment ${data.momentNumber}/${data.state.maxMoments}</span></div>`;
+  return `<div class="meta"><span>Room <b>${data.roomCode}</b></span><span>Level ${data.roundNumber}/5</span><span>Turn ${data.momentNumber}/${data.state.maxTurns}</span></div>`;
 }
 function boothClutchSituation(state) {
-  const seconds = state.maxSeconds, timeBucket = seconds < 15 ? "0-14" : seconds < 30 ? "15-29" : seconds < 60 ? "30-59" : "60+";
-  return {side:state.side === "a" ? "attacker" : "defender",enemies:state.enemies.length,planted:state.startingPlanted,timeBucket};
+  return {enemies:state.enemies.length,timeBucket:clutchEngine.getTimeBucket(state.maxTurns)};
 }
 function renderBoothClutch(data) {
   const state = data.state, activeEnemies = state.enemies.filter(enemy => enemy.status === "active").length;
   const meta = boothClutchMeta(data), counts = Object.entries(data.voteCounts || {}).map(([move,count]) => `${clutchMoveInfo[move]?.label || move} ${count}`).join(" · ");
   const practice = data.phase === "practice";
-  const goal = `<p class="clutch-goal">${practice ? "Try any move. Nothing is lost." : clutchEngine.getGoal(state)}</p>`;
+  const goal = `<p class="clutch-goal">${clutchEngine.getGoal(state)}</p>`;
   if (data.phase === "tutorial") top_.innerHTML = `${goal}${meta}<h2>Quick tour</h2><p>The untimed practice move starts after you finish or skip the tour.</p>`;
-  else if (practice) top_.innerHTML = `${goal}${meta}<h2>Untimed practice turn</h2><p>Vote on a move from your phone, then the host will play it once everyone is ready.</p>`;
-  else if (data.phase === "voting") top_.innerHTML = `${goal}${meta}<h2>Choose the next move</h2><p>${activeEnemies ? `${activeEnemies} ${activeEnemies === 1 ? "enemy" : "enemies"} active` : "No enemies remain"} · The most-voted legal move plays.</p>${booth.clutchFeedback ? `<p role="status">${booth.clutchFeedback}</p>` : ""}`;
+  else if (practice) top_.innerHTML = `${goal}${meta}<h2>Untimed practice turn</h2><p>Try any move. Nothing is lost. Vote on a move, then the host will play it.</p>`;
+  else if (data.phase === "voting") top_.innerHTML = `${goal}${meta}<h2>Choose the next move</h2><p>${activeEnemies ? `${activeEnemies} ${activeEnemies === 1 ? "enemy" : "enemies"} active` : "No enemies remain"} · The most-voted move plays.</p>${booth.clutchFeedback ? `<p role="status">${booth.clutchFeedback}</p>` : ""}`;
   else if (data.phase === "animation") top_.innerHTML = `${goal}${meta}<h2>${clutchMoveInfo[data.selectedMove]?.label || "Move resolved"}</h2><p role="status">${booth.clutchFeedback || "The crowd's choice is playing out."}</p>`;
-  else if (data.phase === "level-done") top_.innerHTML = `${goal}${meta}<h2>${data.roundScore.won ? "Clutch secured" : "Round lost"}</h2><p>Health ${Math.round(state.health)} · Time ${Math.ceil(state.secondsLeft)}s · Level score ${data.roundScore.total} · Streak bonus ${data.roundScore.streakBonus}</p><p class="dim">Run total: ${data.runScore}</p><p class="dim" id="booth-clutch-stats">Loading professional stats…</p>`;
+  else if (data.phase === "level-done") top_.innerHTML = `${goal}${meta}<h2>${data.roundScore.won ? "Clutch secured" : "Round lost"}</h2><p>Health ${Math.round(state.health)} · Turns left ${state.turnsLeft} · Level score ${data.roundScore.total}</p><p>Win bonus ${data.roundScore.result} · Health points ${data.roundScore.health} · Turns points ${data.roundScore.turns} · Streak bonus ${data.roundScore.streakBonus}</p><p class="dim">Run total: ${data.runScore}</p><p class="dim" id="booth-clutch-stats">Loading professional stats…</p>`;
   else top_.innerHTML = `${goal}${meta}<h2>Booth run complete</h2><p>Final score ${data.runScore} · ${data.roundScore?.won ? "Final level won" : "Final level lost"}</p><p class="dim" id="booth-clutch-stats">Loading professional stats…</p>`;
 
   const voting = data.phase === "voting", tutorial = data.phase === "tutorial", finished = data.phase === "level-done", complete = data.phase === "done";
   const progress = voting ? Math.max(0,Math.min(100,data.secondsLeft/data.durationSeconds*100)) : 0;
-  const note = tutorial ? "Use Next to explore each part, or skip the tour." : practice ? "Try any move on a phone. Nothing is lost; the vote stays open until the host plays it." : voting ? "Scan to choose a legal move before time runs out." : data.phase === "animation" ? "Move is resolving on the big screen." : finished ? "Level complete. Continue when you are ready." : "Booth run complete.";
-  const legalChoices = clutchEngine.getLegalMoves(state), objective = legalChoices.find(move => move === "plant" || move === "defuse");
-  const screenChoices = objective ? [objective,...legalChoices.filter(move => move !== objective)] : legalChoices;
+  const note = tutorial ? "Use Next to explore each part, or skip the tour." : practice ? "Try any move on a phone. Nothing is lost; the vote stays open until the host plays it." : voting ? "Scan to choose one of the three counters before time runs out." : data.phase === "animation" ? "Move is resolving on the big screen." : finished ? "Level complete. Continue when you are ready." : "Booth run complete.";
+  const screenChoices = clutchEngine.getLegalMoves(state);
   const suggested = voting && data.roundNumber <= 2 ? clutchEngine.getSuggestedMove(state) : null;
   const moveChoices = tutorial || voting || practice ? `<p class="dim">${tutorial ? "Moves you can make" : "Legal moves"}</p><div class="move-grid">${screenChoices.map(move => {
-    const info = clutchMoveInfo[move], isObjective = move === objective, isSuggested = move === suggested;
-    return `<button class="move-choice${isObjective ? " move-objective" : ""}${isSuggested ? " suggested" : ""}" disabled>${info.label}${isSuggested ? `<span class="good-choice">Good choice</span>` : ""}<small>${info.hint}</small></button>`;
+    const info = clutchMoveInfo[move], isSuggested = move === suggested;
+    return `<button class="move-choice${isSuggested ? " suggested" : ""}" disabled><strong>${info.label}</strong>${isSuggested ? `<span class="good-choice">Good choice</span>` : ""}<small>${info.description}</small><span class="beats-chip">${info.chip}</span></button>`;
   }).join("")}</div>` : "";
   bottom.innerHTML = `<div class="booth-panel"><img src="${data.qrCode}" alt="Scan to vote on moves in room ${data.roomCode}"><div class="booth-info">${clutchMeters(state)}
     <p class="dim">BE THE CLUTCH · ${tutorial ? "QUICK TOUR" : "MOVE VOTING"}</p><p class="booth-code">${data.roomCode}</p>
@@ -919,10 +938,8 @@ function makeDeck() {
 const meta = () => `<div class="meta"><span>Level ${n+1}/${deck.length}</span><span>Streak <b>${streak}</b></span><span><b>${score}</b> pts</span></div>`;
 function round() {
   const r = scene = deck[n]; mode = "intro"; fired = new Set(); secsLeft = 99;
-  const e = r.units.filter(u => u[0] !== r.hero).length, who = e === 1 ? "the enemy" : `all ${e} enemies`;
-  const story = r.hero === "a"
-    ? (r.planted ? `Their bomb is set. It blows in about <b>${r.left}s</b>. They win if it blows, or if they knock out ${who}.` : `About <b>${r.left}s</b> left to set the bomb or knock out ${who}.`)
-    : (r.planted ? `The enemy bomb is ticking. About <b>${r.left}s</b> to switch it off.` : `Survive about <b>${r.left}s</b> without letting them set a bomb, or knock out ${who}.`);
+  const e = r.units.filter(u => u[0] !== r.hero).length;
+  const story = `The gold robot is outnumbered ${e} to 1 with about <b>${r.left}s</b> left. Do they win the round?`;
   top_.innerHTML = `${meta()}<h2>1 vs ${e}</h2><p>${story}</p>`;
   bottom.innerHTML = `<div class="timer" id="timer"><div><i></i></div><span>${LEVELS[n].secs}s</span></div><div class="calls"><button class="yes" data-i="0">They win</button><button class="no" data-i="1">They lose</button></div><p class="dim">${r.real ? "Real match. Positions are approximate." : "Practice round."}</p>`;
   bottom.querySelectorAll("button").forEach(b => b.onclick = () => call(+b.dataset.i));

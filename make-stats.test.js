@@ -21,9 +21,10 @@ function syntheticRound(gameId,winner,complete=true) {
     record(51,{type:"player-fired",actor:{id:`${gameId}-PLAYER_PRIVATE_A1"`}}),
     record(52,{type:"player-completed-plantBomb",actor:{id:`${gameId}-PLAYER_PRIVATE_A1"`}}),
     record(60,{type:"player-killed-player",actor:{id:`${gameId}-PLAYER_PRIVATE_A1"`},target:{id:`${gameId}-PLAYER_PRIVATE_D2"`}}),
-    record(80,{type:"player-fired",actor:{id:`${gameId}-PLAYER_PRIVATE_A1"`}})
+    record(80,{type:"player-fired",actor:{id:`${gameId}-PLAYER_PRIVATE_A1"`}}),
+    record(90,{type:"player-fired",actor:{id:`${gameId}-PLAYER_PRIVATE_A1"`}})
   ];
-  if (complete) events.push(record(80,{type:"team-won-round",actor:{id:winner}}));
+  if (complete) events.push(record(90,{type:"team-won-round",actor:{id:winner}}));
   return events.join("\n")+"\n";
 }
 
@@ -36,9 +37,10 @@ test("time buckets use the required remaining-time boundaries",() => {
   assert.equal(timeBucket(59.99),"30-59");
   assert.equal(timeBucket(60),"60+");
   assert.equal(timeBucket(-1),null);
+  assert.deepEqual([1,2,3,6].map(turns => timeBucket(turns*10)),["0-14","15-29","30-59","60+"]);
 });
 
-test("streamed synthetic rounds deduplicate per side, exclude incomplete cases and write aggregates only",async () => {
+test("streamed synthetic rounds combine sides and planted states, exclude incomplete cases and write aggregates only",async () => {
   const inputDir = fs.mkdtempSync(path.join(os.tmpdir(),"ctc-stats-input-"));
   const outputFile = path.join(inputDir,"stats-output.json");
   const rounds = [
@@ -55,14 +57,14 @@ test("streamed synthetic rounds deduplicate per side, exclude incomplete cases a
     const output = JSON.parse(fs.readFileSync(outputFile,"utf8"));
     assert.equal(result.filesProcessed,3);
     assert.equal(output.version,1);
-    assert.equal(output.situations.length,6);
-    assert.ok(output.situations.every(item => item.cases === 2 && item.wins === 1));
-    assert.deepEqual(Object.keys(output.situations[0]).sort(),["cases","enemies","planted","side","timeBucket","wins"]);
-    assert.ok(output.situations.some(item => item.side === "attacker" && item.enemies === 2 && item.planted === false && item.timeBucket === "30-59"));
-    assert.ok(output.situations.some(item => item.side === "attacker" && item.enemies === 2 && item.planted === true && item.timeBucket === "30-59"));
-    assert.ok(output.situations.some(item => item.side === "defender" && item.enemies === 1 && item.planted === true && item.timeBucket === "15-29"));
+    assert.equal(output.situations.length,4);
+    assert.deepEqual(Object.keys(output.situations[0]).sort(),["cases","enemies","timeBucket","wins"]);
+    assert.deepEqual(output.situations.find(item => item.enemies === 2),{enemies:2,timeBucket:"30-59",cases:2,wins:1});
+    assert.deepEqual(output.situations.find(item => item.enemies === 1 && item.timeBucket === "30-59"),{enemies:1,timeBucket:"30-59",cases:4,wins:2});
+    assert.deepEqual(output.situations.find(item => item.enemies === 1 && item.timeBucket === "15-29"),{enemies:1,timeBucket:"15-29",cases:4,wins:2});
+    assert.deepEqual(output.situations.find(item => item.enemies === 1 && item.timeBucket === "0-14"),{enemies:1,timeBucket:"0-14",cases:4,wins:2});
     const json = JSON.stringify(output);
-    assert.doesNotMatch(json,/PLAYER_PRIVATE|TEAM_PRIVATE|game-one|position|occurredAt|events/);
+    assert.doesNotMatch(json,/PLAYER_PRIVATE|TEAM_PRIVATE|game-one|position|occurredAt|events|attacker|defender|planted|side/);
   } finally {
     fs.rmSync(inputDir,{recursive:true,force:true});
   }

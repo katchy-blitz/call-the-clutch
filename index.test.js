@@ -18,10 +18,11 @@ function functionSlice(start,end) {
 
 function makeSoloTutorialHarness(step) {
   const tutorialLayer = {hidden:false,innerHTML:""};
-  let buttons = [], selectedMove = null;
+  let buttons = [], markup = "", selectedMove = null;
   const bottom = {
-    set innerHTML(markup) {
-      buttons = Array.from(markup.matchAll(/<button class="move-choice[^\"]*" data-move="([a-z]+)"([^>]*)>/g),match => ({
+    set innerHTML(value) {
+      markup = value;
+      buttons = Array.from(value.matchAll(/<button class="move-choice[^\"]*" data-move="([a-z]+)"([^>]*)>/g),match => ({
         dataset:{move:match[1]},
         disabled:/\sdisabled(?:\s|$)/.test(match[2]),
         onclick:null
@@ -63,7 +64,7 @@ function makeSoloTutorialHarness(step) {
     functionSlice("function renderClutchDecision()", "function chooseClutchMove(")
   ].join("\n"),context);
   context.renderClutchDecision();
-  return {context,bottom,get buttons() { return buttons; },get selectedMove() { return selectedMove; },tutorialLayer};
+  return {context,bottom,get buttons() { return buttons; },get markup() { return markup; },get selectedMove() { return selectedMove; },tutorialLayer};
 }
 
 test("clutch booth host uses a compact, non-scrolling desktop layout",() => {
@@ -90,13 +91,33 @@ test("phone layout reserves a Sound row outside the enlarged arena",() => {
   assert.match(html,/body\.clutch-layout \.move-grid\{grid-template-columns:repeat\(3/);
 });
 
+test("solo clutch shows exactly three concise counter buttons",() => {
+  const harness = makeSoloTutorialHarness(-1);
+  assert.deepEqual(harness.buttons.map(button => button.dataset.move).sort(),["duck","flank","stand"]);
+  assert.match(harness.markup,/<strong>Stand and shoot<\/strong>/);
+  assert.match(harness.markup,/<small>Hold your ground and fire\.<\/small>/);
+  assert.match(harness.markup,/<span class="beats-chip">Beats Charging<\/span>/);
+  assert.match(harness.markup,/<span class="beats-chip">Beats Waiting<\/span>/);
+  assert.match(harness.markup,/<span class="beats-chip">Beats Sneaking<\/span>/);
+  assert.doesNotMatch(harness.markup.slice(harness.markup.indexOf(`<div class="move-grid">`)),/\d/);
+});
+
+test("clutch canvas scales up robots and draws plan, shot, hit and reduced-motion effects",() => {
+  assert.match(inlineScript,/size:2\.3/);
+  assert.match(inlineScript,/function drawPlanBadge\(/);
+  assert.match(inlineScript,/getEnemyPlanInfo\(plan\)/);
+  assert.match(inlineScript,/event\.damage/);
+  assert.match(inlineScript,/totalHit >= 30/);
+  assert.match(inlineScript,/!calm && animation/);
+});
+
 test("moment label never exceeds the level total",() => {
   const context = {
-    clutchLevel:1,clutchState:{moment:3,maxMoments:3},clutchStreak:0
+    clutchLevel:1,clutchState:{turn:3,maxTurns:3},clutchStreak:0,mode:"clutch-animation"
   };
   vm.createContext(context);
   vm.runInContext(functionSlice("function clutchMeta()","function clutchMeters("),context);
-  assert.match(context.clutchMeta(),/Moment 3\/3/);
+  assert.match(context.clutchMeta(),/Turn 3\/3/);
 });
 
 test("first clutch start waits for one intro Start and the home link can reopen it",() => {
@@ -119,7 +140,9 @@ test("first clutch start waits for one intro Start and the home link can reopen 
   assert.equal(context.launches,0,"the level must not launch before Start");
   assert.equal(rules.hidden,false);
   assert.equal((rules.innerHTML.match(/id="start-clutch-intro"/g) || []).length,1);
-  for (const phrase of ["gold robot","last one left","clear every enemy","bomb job","Time","Health","Noise","zero Health","points","streak bonus"]) assert.ok(rules.innerHTML.toLowerCase().includes(phrase.toLowerCase()),`missing intro detail: ${phrase}`);
+  for (const phrase of ["gold robot","last one left on your team","every red enemy","Turns left","Health","zero","15","30","Charging","Waiting","Sneaking","Points","streak bonus"]) assert.ok(rules.innerHTML.toLowerCase().includes(phrase.toLowerCase()),`missing intro detail: ${phrase}`);
+  assert.doesNotMatch(rules.innerHTML,/bomb|noise|peek|hold|sprint|decoy|plant|defuse/i);
+  assert.equal((rules.innerHTML.match(/<button/g) || []).length,1,"intro should have one Start button");
   assert.match(html,/id="how-to-play"/);
   assert.match(inlineScript,/showClutchIntro\(startClutch\)/);
 
@@ -131,7 +154,7 @@ test("first clutch start waits for one intro Start and the home link can reopen 
 });
 
 test("first solo practice is untimed, disposable, and hands off a full scored timer",() => {
-  const initial = clutchEngine.createRound({level:1,seed:12345,scenario:{planted:false,atBomb:true}});
+  const initial = clutchEngine.createRound({level:1,seed:12345});
   const baseline = JSON.parse(JSON.stringify(initial));
   const context = {
     clutchState:initial,clutchPracticeBase:JSON.parse(JSON.stringify(initial)),clutchPracticeActive:true,
@@ -157,13 +180,18 @@ test("first solo practice is untimed, disposable, and hands off a full scored ti
 
   context.beginClutchDecision();
   assert.equal(context.clutchDeadline,0);
+  assert.match(context.top_.innerHTML,/Knock out every enemy/);
+  assert.match(context.top_.innerHTML,/Try any move\. Nothing is lost\./);
+  assert.match(context.top_.innerHTML,/turns left/i);
   context.drawClutchFrame(100000);
   assert.equal(context.mode,"clutch-decision","the practice timer must never auto-select a move");
   assert.equal(context.secsLeft,12);
   assert.match(inlineScript,/Try any move\. Nothing is lost\./);
 
-  context.chooseClutchMove("peek");
+  context.chooseClutchMove("stand");
   assert.equal(context.mode,"clutch-animation");
+  assert.match(context.top_.innerHTML,/Knock out every enemy/);
+  assert.match(context.top_.innerHTML,/Try any move\. Nothing is lost\./);
   assert.notDeepEqual(context.clutchState,baseline,"the preview should animate a resolved copy");
   context.finishClutchAnimation();
   assert.deepEqual(context.clutchState,baseline,"the scored moment starts with the exact original state");

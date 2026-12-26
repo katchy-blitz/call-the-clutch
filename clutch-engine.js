@@ -15,26 +15,25 @@
 
   const CLUTCH_DIFFICULTY_CONFIG = freeze({
     maxHealth:100,
-    maxNoise:100,
-    probabilities:{minPeekAccuracy:.05,maxPeekAccuracy:.95,maxEnemyHitChance:.92},
-    moves:{
-      peek:{time:4,noise:26,exposure:.08},
-      hold:{time:7,noise:-30,cover:.13,focus:.12},
-      sprint:{time:2,noise:38,evasion:.16,distance:8},
-      decoy:{time:3,noise:15},
-      plant:{time:3,noise:8,exposure:.18},
-      defuse:{time:3,noise:8,exposure:.18}
+    damage:{beaten:0,neutral:15,losing:30},
+    plans:{
+      charging:{label:"Charging at you",counterLabel:"Charging",short:"charging",icon:"⚡"},
+      waiting:{label:"Waiting in cover",counterLabel:"Waiting",short:"waiting",icon:"▰"},
+      sneaking:{label:"Sneaking round the side",counterLabel:"Sneaking",short:"sneaking",icon:"↗"}
     },
-    moveLabels:{peek:"Peek",hold:"Hold",sprint:"Sprint",decoy:"Decoy",plant:"Place your bomb",defuse:"Switch off their bomb"},
+    moves:{
+      stand:{label:"Stand and shoot",description:"Hold your ground and fire.",beats:"charging",neutral:"waiting",loses:"sneaking"},
+      flank:{label:"Go round the side",description:"Circle around the enemy.",beats:"waiting",neutral:"sneaking",loses:"charging"},
+      duck:{label:"Duck and counter",description:"Duck low, then counter.",beats:"sneaking",neutral:"charging",loses:"waiting"}
+    },
     levels:[
-      {seconds:35,decisionSeconds:12,moments:3,enemies:1,hiddenEnemies:0,peekAccuracy:.56,noiseShotPenalty:.14,repeatedPeekPenalty:.22,enemyHitChance:.36,noiseAggro:.34,repeatedAggro:.12,enemyDamage:32,revealNoise:52},
-      {seconds:34,decisionSeconds:12,moments:3,enemies:2,hiddenEnemies:0,peekAccuracy:.8,noiseShotPenalty:.1,repeatedPeekPenalty:.1,enemyHitChance:.4,noiseAggro:.35,repeatedAggro:.14,enemyDamage:34,revealNoise:50},
-      {seconds:31,decisionSeconds:9,moments:4,enemies:2,hiddenEnemies:0,peekAccuracy:.78,noiseShotPenalty:.12,repeatedPeekPenalty:.16,enemyHitChance:.42,noiseAggro:.37,repeatedAggro:.15,enemyDamage:35,revealNoise:48},
-      {seconds:28,decisionSeconds:7,moments:4,enemies:3,hiddenEnemies:1,peekAccuracy:.7,noiseShotPenalty:.12,repeatedPeekPenalty:.15,enemyHitChance:.4,noiseAggro:.3,repeatedAggro:.12,enemyDamage:24,revealNoise:46},
-      {seconds:26,decisionSeconds:7,moments:4,enemies:3,hiddenEnemies:2,peekAccuracy:.76,noiseShotPenalty:.2,repeatedPeekPenalty:.22,enemyHitChance:.5,noiseAggro:.42,repeatedAggro:.18,enemyDamage:24,revealNoise:44}
+      {enemies:1,turns:5,decisionSeconds:12,hiddenPlans:0,repeatPlanChance:.65},
+      {enemies:2,turns:4,decisionSeconds:10,hiddenPlans:0,repeatPlanChance:.6},
+      {enemies:2,turns:3,decisionSeconds:8,hiddenPlans:0,repeatPlanChance:.55},
+      {enemies:3,turns:3,decisionSeconds:7,hiddenPlans:1,repeatPlanChance:.5},
+      {enemies:3,turns:2,decisionSeconds:6,hiddenPlans:2,repeatPlanChance:0}
     ],
-    scoring:{win:600,loss:300,health:6,time:3,streak:80},
-    recommendation:{samples:96,confidenceMultiplier:1.96,minimumMargin:4}
+    scoring:{win:250,loss:125,health:2,turn:40,streak:50}
   });
 
   function hashSeed(seed) {
@@ -81,7 +80,15 @@
     const settings = levelConfig(level), rngState = hashSeed(seed), state = {rngState};
     const side = scenario && (scenario.hero === "a" || scenario.hero === "d") ? scenario.hero : "a";
     const positions = scenarioPositions(scenario,side);
-    const planted = scenario && typeof scenario.planted === "boolean" ? scenario.planted : random(state) < .5;
+    const planNames = Object.keys(CLUTCH_DIFFICULTY_CONFIG.plans);
+    const initialPlans = [];
+    if (settings.hiddenPlans === 2 && settings.enemies === 3) {
+      const visiblePlan = randomPlan(state), hiddenPlans = planNames.filter(plan => plan !== visiblePlan);
+      if (random(state) < .5) hiddenPlans.reverse();
+      initialPlans.push(visiblePlan,...hiddenPlans);
+    } else {
+      for (let i=0;i<settings.enemies;i++) initialPlans.push(randomPlan(state));
+    }
     const enemies = [];
     for (let i=0;i<settings.enemies;i++) {
       let position = positions.enemies[i];
@@ -89,27 +96,19 @@
         const angle = (i / Math.max(settings.enemies,1)) * Math.PI * 2 + random(state) * .3;
         position = [50 + Math.cos(angle) * 34,50 + Math.sin(angle) * 24];
       }
-      enemies.push({id:`enemy-${i+1}`,position,hidden:i < settings.hiddenEnemies,status:"active"});
+      enemies.push({id:`enemy-${i+1}`,position,hidden:i < settings.hiddenPlans,status:"active",plan:initialPlans[i],repeatCount:0,hasActed:false});
     }
     return {
       level,
       side,
       moment:0,
-      maxMoments:settings.moments,
+      turn:0,
+      maxMoments:settings.turns,
+      turnsLeft:settings.turns,
+      maxTurns:settings.turns,
       decisionSeconds:settings.decisionSeconds,
-      secondsLeft:settings.seconds,
-      maxSeconds:settings.seconds,
       health:CLUTCH_DIFFICULTY_CONFIG.maxHealth,
       maxHealth:CLUTCH_DIFFICULTY_CONFIG.maxHealth,
-      noise:0,
-      planted,
-      startingPlanted:planted,
-      atBomb:scenario && typeof scenario.atBomb === "boolean" ? scenario.atBomb : true,
-      objectiveComplete:false,
-      decoyAvailable:true,
-      focus:0,
-      lastMove:null,
-      repeatedMoveCount:0,
       complete:false,
       won:false,
       rngState:state.rngState,
@@ -118,226 +117,121 @@
     };
   }
 
+  function randomPlan(state) {
+    const plans = Object.keys(CLUTCH_DIFFICULTY_CONFIG.plans);
+    return plans[Math.floor(random(state)*plans.length)];
+  }
+
+  function nextEnemyPlan(state,enemy,repeatChance) {
+    if (enemy.repeatCount === 0 && random(state) < repeatChance) {
+      enemy.repeatCount = 1;
+      return enemy.plan;
+    }
+    const alternatives = Object.keys(CLUTCH_DIFFICULTY_CONFIG.plans).filter(plan => plan !== enemy.plan);
+    enemy.repeatCount = 0;
+    return alternatives[Math.floor(random(state)*alternatives.length)];
+  }
+
   function getLegalMoves(state) {
     if (!state || state.complete) return [];
-    const enemies = activeEnemies(state).length;
-    const moves = enemies ? ["peek","hold","sprint"] : ["hold","sprint"];
-    if (state.decoyAvailable && enemies) moves.push("decoy");
-    if (state.atBomb && !state.objectiveComplete) moves.unshift(state.planted ? "defuse" : "plant");
-    return moves;
+    return activeEnemies(state).length ? Object.keys(CLUTCH_DIFFICULTY_CONFIG.moves) : [];
   }
 
   function getMoveInfo(move) {
     const config = CLUTCH_DIFFICULTY_CONFIG.moves[move];
     if (!config) return null;
-    const noise = config.noise > 0 ? `adds up to ${config.noise} Noise` : `lowers Noise by up to ${-config.noise}`;
-    const cost = `Costs up to ${config.time}s and ${noise}`;
-    const hints = {
-      peek:`${cost}; may knock out 1 enemy.`,
-      hold:`${cost}; cuts enemy hit chance by ${Math.round(config.cover*100)} points and adds ${Math.round(config.focus*100)} points to your next shot.`,
-      sprint:`${cost}; saves ${CLUTCH_DIFFICULTY_CONFIG.moves.hold.time-config.time}s vs Hold, moves ${config.distance} units and cuts enemy hit chance by ${Math.round(config.evasion*100)} points.`,
-      decoy:`${cost}; distracts 1 enemy (once per round).`,
-      plant:`${cost}; completes the bomb job.`,
-      defuse:`${cost}; completes the bomb job.`
-    };
-    return {label:CLUTCH_DIFFICULTY_CONFIG.moveLabels[move],hint:hints[move]};
+    const plan = CLUTCH_DIFFICULTY_CONFIG.plans[config.beats];
+    return {label:config.label,description:config.description,hint:config.description,beats:config.beats,beatsLabel:plan.label,chip:`Beats ${plan.counterLabel}`};
   }
 
   function getGoal(state) {
     if (!state) return "Get ready for the round.";
     if (state.complete) return state.won ? "You won this round." : "Round over. Get ready for the next one.";
-    const seconds = Math.max(1,Math.ceil(state.secondsLeft));
-    const time = `${seconds} ${seconds === 1 ? "second" : "seconds"} ${seconds === 1 ? "runs" : "run"} out`;
     const enemies = activeEnemies(state).length;
-    const enemy = enemies === 1 ? "enemy" : `${enemies} enemies`;
-    if (!state.objectiveComplete && state.planted) return state.atBomb
-      ? `Their bomb is ticking. Switch off their bomb before ${time}.`
-      : `Their bomb is ticking. Reach it, then switch off their bomb before ${time}.`;
-    if (enemies && state.objectiveComplete) return `Knock out the remaining ${enemy} before ${time}.`;
-    if (enemies && !state.planted) return state.atBomb
-      ? `Knock out the ${enemy}, then place your bomb before ${time}.`
-      : `Knock out the ${enemy} and reach the bomb to place your bomb before ${time}.`;
-    if (enemies) return `Knock out the remaining ${enemy} before ${time}.`;
-    if (!state.objectiveComplete && state.atBomb) return `${state.planted ? "Switch off their bomb" : "Place your bomb"} before ${time}.`;
-    if (!state.objectiveComplete) return state.planted
-      ? `Reach the bomb and switch off their bomb before ${time}.`
-      : `Reach the bomb and place your bomb before ${time}.`;
-    return `Hold your ground until ${time}.`;
+    return `Knock out every enemy before turns run out. ${enemies} ${enemies === 1 ? "enemy" : "enemies"} left; ${state.turnsLeft} ${state.turnsLeft === 1 ? "turn" : "turns"} left.`;
   }
 
   function getSuggestedMove(state) {
-    const legal = getLegalMoves(state);
-    if (!legal.length) return null;
-    if (legal.length === 1) return legal[0];
-    const config = CLUTCH_DIFFICULTY_CONFIG.recommendation;
-    const signature = JSON.stringify([
-      state.level,state.moment,state.maxMoments,state.secondsLeft,state.health,state.noise,
-      state.planted,state.atBomb,state.objectiveComplete,state.decoyAvailable,state.focus,
-      state.lastMove,state.repeatedMoveCount,state.hero.position,
-      state.enemies.map(enemy => [enemy.status,enemy.hidden])
-    ]);
-    const seed = hashSeed(signature);
-    const outcomes = legal.map(move => {
-      let total = 0, totalSquares = 0;
-      for (let sampleNumber=0;sampleNumber<config.samples;sampleNumber++) {
-        const sampled = clone(state);
-        sampled.rngState = hashSeed(`${seed}:${sampleNumber}`);
-        let next = resolveMove(sampled,move).state;
-        while (!next.complete) {
-          const continuation = getContinuationMove(next);
-          next = resolveMove(next,continuation).state;
-        }
-        const score = scoreRound(next).total;
-        total += score;
-        totalSquares += score*score;
-      }
-      const mean = total/config.samples;
-      return {move,mean,variance:Math.max(0,totalSquares/config.samples-mean*mean)};
-    }).sort((a,b) => b.mean-a.mean);
-    const [best,runnerUp] = outcomes;
-    const confidenceMargin = config.confidenceMultiplier*Math.sqrt((best.variance+runnerUp.variance)/config.samples);
-    return best.mean-runnerUp.mean > Math.max(config.minimumMargin,confidenceMargin) ? best.move : null;
+    const visible = activeEnemies(state).map(getEnemyPlan).filter(Boolean);
+    if (!visible.length) return null;
+    const scores = Object.entries(CLUTCH_DIFFICULTY_CONFIG.moves).map(([move,config]) => ({move,count:visible.filter(plan => plan === config.beats).length})).sort((a,b) => b.count-a.count);
+    return scores[0].count > 0 && scores[0].count > scores[1].count ? scores[0].move : null;
   }
 
-  function getContinuationMove(state) {
-    const legal = getLegalMoves(state), enemies = activeEnemies(state).length;
-    if (enemies >= 3 && legal.includes("decoy")) return "decoy";
-    if (enemies && legal.includes("peek")) return "peek";
-    const objective = legal.find(move => move === "plant" || move === "defuse");
-    if (objective) return objective;
-    if (!state.atBomb && !state.objectiveComplete && legal.includes("sprint")) return "sprint";
-    if (legal.includes("hold")) return "hold";
-    return legal[0];
+  function getEnemyPlan(enemy) {
+    return !enemy || enemy.hidden && !enemy.hasActed ? null : enemy.plan;
+  }
+
+  function getEnemyPlanInfo(plan) {
+    return CLUTCH_DIFFICULTY_CONFIG.plans[plan] || null;
+  }
+
+  function getTimeBucket(turnsLeft) {
+    const seconds = Math.max(0,Number(turnsLeft) || 0)*10;
+    return seconds <= 14 ? "0-14" : seconds <= 29 ? "15-29" : seconds <= 59 ? "30-59" : "60+";
   }
 
   function describeMoveResult(before,move,result) {
-    const after = result.state, events = result.events || [];
-    const secondsUsed = Math.max(0,before.secondsLeft-after.secondsLeft);
-    const noiseChange = after.noise-before.noise;
-    const damage = Math.max(0,before.health-after.health);
-    const hits = events.filter(event => event.type === "hit" && event.target === "hero");
-    let message;
-    if (move === "peek") {
-      const shot = events.find(event => event.type === "shot");
-      message = shot && shot.hit ? "You peeked and knocked out an enemy" : "You peeked but missed";
-      message += "; the noise made enemies more likely to hit you";
-    } else if (move === "hold") {
-      message = `You held your position and lowered noise by ${Math.max(0,-noiseChange)}`;
-      if (events.some(event => event.type === "hold")) message += ", giving you a steadier aim";
-    } else if (move === "sprint") {
-      message = events.some(event => event.type === "move-to-bomb") ? "You sprinted to the bomb" : "You sprinted to a safer spot";
-      message += `, using ${secondsUsed} seconds and making noise`;
-    } else if (move === "decoy") {
-      message = events.some(event => event.type === "decoy") ? "Your decoy pulled one enemy away" : "You used your decoy";
-      message += ", but its noise may draw fire";
-    } else if (move === "plant" || move === "defuse") {
-      message = move === "plant" ? "You placed your bomb" : "You switched off their bomb";
-      message += ", but the action left you exposed";
-    } else {
-      message = "You made your move";
+    const events = result.events || [];
+    const pastMove = {stand:"You stood and shot",flank:"You went round the side",duck:"You ducked and countered"}[move];
+    const parts = [pastMove];
+    for (const event of events) {
+      if (event.type === "enemy-down") {
+        const plan = getEnemyPlanInfo(event.plan);
+        parts.push(`the ${plan.short} enemy went down`);
+      } else if (event.type === "hit" && event.target === "hero") {
+        const plan = getEnemyPlanInfo(event.plan);
+        parts.push(`the enemy ${plan.label.toLowerCase()} hit you for ${event.damage} Health`);
+      }
     }
-    if (damage && hits.length) {
-      const percent = Math.round(damage/before.maxHealth*100);
-      const source = hits.length === 1 ? "an enemy shot you" : `${hits.length} enemies shot you`;
-      const exposure = {
-        peek:"you were exposed while peeking",
-        hold:"you were still in the open while holding position",
-        sprint:"you were sprinting in the open",
-        decoy:"the decoy noise drew enemy fire",
-        plant:"you were exposed while placing your bomb",
-        defuse:"you were exposed while switching off their bomb"
-      }[move] || "you were exposed to enemy fire";
-      message += `; ${source} for ${percent}% because ${exposure}`;
-    } else if (damage) message += `; you lost ${Math.round(damage/before.maxHealth*100)}% health during that move`;
-    else if (move !== "peek" && move !== "sprint" && move !== "decoy" && noiseChange > 0) message += ` and raised noise by ${noiseChange}`;
-    else if (move === "hold") message += ` and cost ${secondsUsed} seconds`;
-    return `${message}.`;
+    if (parts.length === 1) parts.push(`you have ${result.state.turnsLeft} turns left`);
+    return `${parts.join("; ")}.`;
   }
 
   function resolveMove(state,move) {
     if (!getLegalMoves(state).includes(move)) throw new RangeError(`Move is not legal: ${move}`);
     const next = clone(state), settings = levelConfig(next.level), moveConfig = CLUTCH_DIFFICULTY_CONFIG.moves[move];
     const events = [{type:"move",move,moment:next.moment+1}];
-    const attackersAtStart = activeEnemies(next).map(enemy => enemy.id);
-    next.moment++;
-    next.secondsLeft = Math.max(0,next.secondsLeft-moveConfig.time);
-    next.noise = clamp(next.noise+moveConfig.noise,0,CLUTCH_DIFFICULTY_CONFIG.maxNoise);
-    next.repeatedMoveCount = next.lastMove === move ? next.repeatedMoveCount+1 : 0;
-    next.lastMove = move;
-    let defensiveBonus = 0;
+    next.turn++;
+    next.moment = next.turn;
+    next.turnsLeft = Math.max(0,next.turnsLeft-1);
 
-    if (move === "peek") {
-      const target = activeEnemies(next)[0];
-      if (target) {
-        const accuracy = clamp(settings.peekAccuracy - next.noise/100*settings.noiseShotPenalty - next.repeatedMoveCount*settings.repeatedPeekPenalty + next.focus,CLUTCH_DIFFICULTY_CONFIG.probabilities.minPeekAccuracy,CLUTCH_DIFFICULTY_CONFIG.probabilities.maxPeekAccuracy);
-        const hit = random(next) < accuracy;
-        events.push({type:"aim",accuracy,enemyId:target.id});
-        events.push({type:"shot",from:next.hero.position.slice(),to:target.position.slice(),enemyId:target.id,hit});
-        if (hit) {
-          target.status = "eliminated";
-          target.hidden = false;
-          events.push({type:"enemy-down",enemyId:target.id,position:target.position.slice()});
-        }
-      }
-      next.focus = 0;
-    } else if (move === "hold") {
-      next.focus = moveConfig.focus;
-      defensiveBonus = moveConfig.cover;
-      events.push({type:"hold",noise:next.noise});
-    } else if (move === "sprint") {
-      defensiveBonus = moveConfig.evasion;
-      const from = next.hero.position.slice();
-      if (!next.atBomb) {
-        next.atBomb = true;
-        next.hero.position = [50,50];
-        events.push({type:"move-to-bomb",from,to:next.hero.position.slice()});
-      } else {
-        const direction = from[0] < 50 ? 1 : -1;
-        next.hero.position = [clamp(from[0]+direction*moveConfig.distance,5,95),clamp(from[1]-moveConfig.distance*.55,5,90)];
-        events.push({type:"sprint",from,to:next.hero.position.slice()});
-      }
-    } else if (move === "decoy") {
-      const target = activeEnemies(next)[0];
-      next.decoyAvailable = false;
-      if (target) {
-        target.status = "distracted";
-        target.hidden = false;
-        events.push({type:"decoy",enemyId:target.id,from:target.position.slice()});
-      }
-    } else {
-      const action = move === "plant" ? "planted" : "defused";
-      next.planted = move === "plant";
-      next.objectiveComplete = true;
-      events.push({type:"objective",action,position:next.hero.position.slice()});
-    }
-
-    for (const enemy of next.enemies) {
-      if (enemy.hidden && next.noise >= settings.revealNoise) {
+    for (const enemy of activeEnemies(next)) {
+      const plan = enemy.plan;
+      const outcome = plan === moveConfig.beats ? "beaten" : plan === moveConfig.neutral ? "neutral" : "losing";
+      events.push({type:"plan-resolved",enemyId:enemy.id,plan,outcome});
+      enemy.hasActed = true;
+      if (outcome === "beaten") {
+        enemy.status = "eliminated";
         enemy.hidden = false;
-        events.push({type:"reveal",enemyId:enemy.id,position:enemy.position.slice()});
+        events.push({type:"shot",from:next.hero.position.slice(),to:enemy.position.slice(),enemyId:enemy.id,plan,hit:true});
+        events.push({type:"enemy-down",enemyId:enemy.id,position:enemy.position.slice(),plan});
+        continue;
       }
+
+      const damage = CLUTCH_DIFFICULTY_CONFIG.damage[outcome];
+      events.push({type:"enemy-fire",enemyId:enemy.id,position:enemy.position.slice(),plan,damage});
+      next.health = Math.max(0,next.health-damage);
+      events.push({type:"hit",target:"hero",enemyId:enemy.id,health:next.health,damage,plan,outcome});
+      if (plan === "charging" || plan === "sneaking") {
+        const from = enemy.position.slice();
+        if (plan === "charging") {
+          enemy.position = [
+            clamp(from[0]+Math.sign(next.hero.position[0]-from[0])*5,5,95),
+            clamp(from[1]+Math.sign(next.hero.position[1]-from[1])*5,5,95)
+          ];
+        } else {
+          enemy.position = [clamp(from[0]+(Number(enemy.id.slice(-1)) % 2 ? 7 : -7),5,95),clamp(from[1]-3,5,95)];
+        }
+        events.push({type:"enemy-move",enemyId:enemy.id,plan,from,to:enemy.position.slice()});
+      }
+      enemy.plan = nextEnemyPlan(next,enemy,settings.repeatPlanChance);
+      events.push({type:"plan-change",enemyId:enemy.id,plan:enemy.plan,hidden:false});
     }
 
-    const attackerIds = move === "peek" ? attackersAtStart : activeEnemies(next).map(enemy => enemy.id);
-    const exposure = moveConfig.exposure || 0;
-    const hitChance = clamp(settings.enemyHitChance + next.noise/100*settings.noiseAggro + next.repeatedMoveCount*settings.repeatedAggro + exposure - defensiveBonus,0,CLUTCH_DIFFICULTY_CONFIG.probabilities.maxEnemyHitChance);
-    events.push({type:"enemy-volley",attackers:attackerIds.slice(),hitChance});
-    for (const enemyId of attackerIds) {
-      const enemy = next.enemies.find(item => item.id === enemyId);
-      events.push({type:"enemy-fire",enemyId,position:enemy.position.slice()});
-      if (random(next) < hitChance) {
-        next.health = Math.max(0,next.health-settings.enemyDamage);
-        events.push({type:"hit",target:"hero",enemyId,health:next.health});
-      } else {
-        events.push({type:"miss",target:"hero",enemyId});
-      }
-      if (!next.health) break;
-    }
-
-    const threatsRemain = activeEnemies(next).length > 0;
-    const victory = next.health > 0 && next.secondsLeft > 0 && next.objectiveComplete && !threatsRemain;
-    next.complete = victory || next.health <= 0 || next.secondsLeft <= 0 || next.moment >= next.maxMoments;
-    next.won = victory;
+    const enemiesRemain = activeEnemies(next).length > 0;
+    next.won = !enemiesRemain && next.health > 0;
+    next.complete = next.won || next.health <= 0 || next.turnsLeft <= 0;
     if (next.complete) events.push({type:"round-end",won:next.won});
     return {state:next,events};
   }
@@ -353,18 +247,18 @@
     const scoring = CLUTCH_DIFFICULTY_CONFIG.scoring;
     const result = state.won ? scoring.win : scoring.loss;
     const health = Math.round(state.health*scoring.health);
-    const time = Math.round(state.secondsLeft*scoring.time);
+    const turns = Math.round(state.turnsLeft*scoring.turn);
     const streakBonus = state.won ? Math.max(0,Math.floor(streak))*scoring.streak : 0;
-    return {won:state.won,result,health,time,streakBonus,total:result+health+time+streakBonus};
+    return {won:state.won,result,health,turns,streakBonus,total:result+health+turns+streakBonus};
   }
 
   function lookupSituationStats(stats,situation) {
-    if (!stats || stats.version !== 1 || !Array.isArray(stats.situations)) return {status:"unavailable"};
-    const match = stats.situations.find(item => item.side === situation.side && item.enemies === situation.enemies && item.planted === situation.planted && item.timeBucket === situation.timeBucket);
+    if (!stats || stats.version !== 1 || !Array.isArray(stats.situations) || !situation) return {status:"unavailable"};
+    const match = stats.situations.find(item => item.enemies === situation.enemies && item.timeBucket === situation.timeBucket);
     if (!match || !Number.isInteger(match.cases) || match.cases < 10) return {status:"rare",cases:match && Number.isInteger(match.cases) ? match.cases : 0};
     if (!Number.isInteger(match.wins) || match.wins < 0 || match.wins > match.cases) return {status:"unavailable"};
     return {status:"available",cases:match.cases,wins:match.wins,percent:Math.round(match.wins*100/match.cases)};
   }
 
-  return Object.freeze({CLUTCH_DIFFICULTY_CONFIG,createRound,getLegalMoves,getMoveInfo,getGoal,getSuggestedMove,describeMoveResult,resolveMove,chooseSeeded,scoreRound,lookupSituationStats});
+  return Object.freeze({CLUTCH_DIFFICULTY_CONFIG,createRound,getLegalMoves,getMoveInfo,getGoal,getSuggestedMove,getEnemyPlan,getEnemyPlanInfo,getTimeBucket,describeMoveResult,resolveMove,chooseSeeded,scoreRound,lookupSituationStats});
 });

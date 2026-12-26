@@ -7,7 +7,8 @@ const {
   getLegalMoves,
   getMoveInfo,
   getGoal,
-  getSuggestedMove,
+  getEnemyPlan,
+  getTimeBucket,
   describeMoveResult,
   resolveMove,
   chooseSeeded,
@@ -16,14 +17,12 @@ const {
 } = require("./clutch-engine");
 
 function carefulRound(level,seed) {
-  let state = createRound({level,seed,scenario:{planted:true,atBomb:true}});
+  let state = createRound({level,seed});
   const events = [];
   while (!state.complete) {
-    const active = state.enemies.filter(enemy => enemy.status === "active").length;
-    let move;
-    if (active >= 3 && state.decoyAvailable) move = "decoy";
-    else if (active) move = "peek";
-    else move = state.planted ? "defuse" : "plant";
+    const visible = state.enemies.filter(enemy => enemy.status === "active").map(getEnemyPlan).filter(Boolean);
+    const choices = Object.entries(CLUTCH_DIFFICULTY_CONFIG.moves).map(([move,config]) => ({move,count:visible.filter(plan => plan === config.beats).length}));
+    const move = choices.sort((a,b) => b.count-a.count)[0].move;
     const result = resolveMove(state,move);
     state = result.state;
     events.push(...result.events);
@@ -31,222 +30,179 @@ function carefulRound(level,seed) {
   return {state,events};
 }
 
-test("difficulty levels grow and tune the first and final level targets",t => {
+test("difficulty levels use the requested enemies, turns, timers and hidden plans",() => {
   const levels = CLUTCH_DIFFICULTY_CONFIG.levels;
   assert.equal(levels.length,5);
-  assert.deepEqual(levels.map(level => level.decisionSeconds),[12,12,9,7,7]);
-  assert.ok(levels.every(level => level.moments >= 3 && level.moments <= 4));
-  assert.ok(levels[4].enemies > levels[0].enemies);
-  assert.ok(levels.every((level,index) => index === 0 || (level.seconds < levels[index-1].seconds && level.enemies >= levels[index-1].enemies)));
-  assert.equal(levels[3].hiddenEnemies > 0,true);
-  assert.equal(levels[4].hiddenEnemies > 0,true);
-
-  const trials = 3000;
-  const wins = levels.map((_,index) => {
-    let total = 0;
-    for (let seed=1;seed<=trials;seed++) {
-      if (carefulRound(index+1,seed).state.won) total++;
-    }
-    return total/trials;
-  });
-  t.diagnostic(`careful-strategy win rates: ${wins.map(rate => `${(rate*100).toFixed(1)}%`).join(", ")}`);
-  assert.ok(wins[0] >= .58 && wins[0] <= .76, `level 1 careful win rate: ${wins[0]}`);
-  assert.ok(wins[4] >= .17 && wins[4] <= .34, `level 5 careful win rate: ${wins[4]}`);
-  assert.ok(wins.every((rate,index) => index === 0 || wins[index-1] >= rate), `careful win rates should decrease by level: ${wins.join(", ")}`);
+  assert.deepEqual(levels.map(level => level.enemies),[1,2,2,3,3]);
+  assert.deepEqual(levels.map(level => level.turns),[5,4,3,3,2]);
+  assert.deepEqual(levels.map(level => level.decisionSeconds),[12,10,8,7,6]);
+  assert.deepEqual(levels.map(level => level.hiddenPlans),[0,0,0,1,2]);
+  assert.deepEqual(CLUTCH_DIFFICULTY_CONFIG.damage,{beaten:0,neutral:15,losing:30});
 });
 
-test("practice scenarios provide positions but never predetermined outcomes",() => {
-  const scenario = PRACTICE_ROUNDS[0];
-  const state = createRound({level:1,seed:"practice-start",scenario});
-  assert.equal(state.planted,scenario.planted);
-  assert.equal(state.enemies.length,CLUTCH_DIFFICULTY_CONFIG.levels[0].enemies);
-  assert.ok(state.enemies.every(enemy => enemy.status === "active"));
-  assert.equal(Object.hasOwn(state,"answer"),false);
-  assert.equal(Object.hasOwn(state,"kills"),false);
-  assert.deepEqual(state.hero.position,[scenario.units[0][1],scenario.units[0][2]]);
-});
-
-test("shared move descriptions use the configured numeric costs, gains and objective labels",() => {
-  const config = CLUTCH_DIFFICULTY_CONFIG.moves;
-  assert.equal(getMoveInfo("plant").label,"Place your bomb");
-  assert.equal(getMoveInfo("defuse").label,"Switch off their bomb");
-  assert.match(getMoveInfo("peek").hint,new RegExp(`up to ${config.peek.time}s.*up to ${config.peek.noise} Noise.*1 enemy`));
-  assert.match(getMoveInfo("hold").hint,new RegExp(`up to ${config.hold.time}s.*${-config.hold.noise}.*${Math.round(config.hold.cover*100)} points.*${Math.round(config.hold.focus*100)} points`));
-  assert.match(getMoveInfo("sprint").hint,new RegExp(`up to ${config.sprint.time}s.*up to ${config.sprint.noise} Noise.*saves ${config.hold.time-config.sprint.time}s.*${config.sprint.distance} units`));
-  assert.match(getMoveInfo("decoy").hint,new RegExp(`up to ${config.decoy.time}s.*up to ${config.decoy.noise} Noise.*1 enemy`));
-  assert.match(getMoveInfo("plant").hint,new RegExp(`up to ${config.plant.time}s.*up to ${config.plant.noise} Noise`));
-  assert.match(getMoveInfo("defuse").hint,new RegExp(`up to ${config.defuse.time}s.*up to ${config.defuse.noise} Noise`));
+test("the three moves form the exact beats, neutral and loses counter matrix",() => {
+  assert.deepEqual(Object.keys(CLUTCH_DIFFICULTY_CONFIG.moves),["stand","flank","duck"]);
+  assert.deepEqual(CLUTCH_DIFFICULTY_CONFIG.moves.stand,{label:"Stand and shoot",description:"Hold your ground and fire.",beats:"charging",neutral:"waiting",loses:"sneaking"});
+  assert.deepEqual(CLUTCH_DIFFICULTY_CONFIG.moves.flank,{label:"Go round the side",description:"Circle around the enemy.",beats:"waiting",neutral:"sneaking",loses:"charging"});
+  assert.deepEqual(CLUTCH_DIFFICULTY_CONFIG.moves.duck,{label:"Duck and counter",description:"Duck low, then counter.",beats:"sneaking",neutral:"charging",loses:"waiting"});
+  assert.equal(getLegalMoves(createRound({level:1,seed:1})).length,3);
+  assert.deepEqual(getMoveInfo("stand"),{label:"Stand and shoot",description:"Hold your ground and fire.",hint:"Hold your ground and fire.",beats:"charging",beatsLabel:"Charging at you",chip:"Beats Charging"});
   assert.equal(getMoveInfo("unknown"),null);
 });
 
-test("legal actions include the objective only at the bomb and decoy only once",() => {
-  const planted = createRound({level:1,seed:1,scenario:{planted:true,atBomb:true}});
-  assert.deepEqual(getLegalMoves(planted),["defuse","peek","hold","sprint","decoy"]);
-  const unplanted = createRound({level:1,seed:2,scenario:{planted:false,atBomb:true}});
-  assert.ok(getLegalMoves(unplanted).includes("plant"));
-  assert.ok(!getLegalMoves(unplanted).includes("defuse"));
-  const away = createRound({level:1,seed:3,scenario:{planted:false,atBomb:false}});
-  assert.ok(!getLegalMoves(away).includes("plant"));
-  assert.ok(!getLegalMoves(away).includes("defuse"));
-  assert.throws(() => resolveMove(away,"plant"),/not legal/);
-  const afterDecoy = resolveMove(planted,"decoy").state;
-  assert.equal(afterDecoy.decoyAvailable,false);
-  assert.ok(!getLegalMoves(afterDecoy).includes("decoy"));
-});
-
-test("no active enemies removes combat moves and suggestions stay legal",() => {
-  const state = createRound({level:1,seed:1,scenario:{planted:true,atBomb:true}});
-  state.enemies.forEach(enemy => { enemy.status = "eliminated"; });
-  assert.deepEqual(getLegalMoves(state),["defuse","hold","sprint"]);
-  assert.equal(getSuggestedMove(state),"defuse");
-  assert.equal(getGoal(state),"Their bomb is ticking. Switch off their bomb before 35 seconds run out.");
-
-  state.atBomb = false;
-  assert.deepEqual(getLegalMoves(state),["hold","sprint"]);
-  assert.equal(getSuggestedMove(state),"sprint");
-
-  const bombOutOfReach = createRound({level:1,seed:2,scenario:{planted:true,atBomb:false}});
-  assert.equal(getGoal(bombOutOfReach),"Their bomb is ticking. Reach it, then switch off their bomb before 35 seconds run out.");
-  assert.equal(getSuggestedMove(bombOutOfReach),"decoy");
-});
-
-test("suggestions favor the best expected engine outcome over a low-health Hold heuristic",() => {
-  const state = createRound({level:1,seed:1,scenario:{planted:true,atBomb:true}});
-  state.objectiveComplete = true;
-  state.decoyAvailable = false;
-  state.health = 40;
-  state.focus = .6;
-  state.maxMoments = 1;
-  const before = JSON.parse(JSON.stringify(state));
-
-  assert.equal(getSuggestedMove(state),"peek");
-  assert.equal(getSuggestedMove({...state,rngState:state.rngState ^ 0xabcdef}),"peek");
-  assert.deepEqual(state,before);
-});
-
-test("suggestions are hidden when legal moves have tied expected scores",() => {
-  const state = createRound({level:1,seed:7,scenario:{planted:false,atBomb:false}});
-  state.enemies.forEach(enemy => { enemy.status = "eliminated"; });
-  state.objectiveComplete = true;
-  state.secondsLeft = 1;
-
-  assert.deepEqual(getLegalMoves(state),["hold","sprint"]);
-  assert.equal(getSuggestedMove(state),null);
-});
-
-test("goal and move feedback describe the current situation and resolved events",() => {
-  const state = createRound({level:1,seed:1,scenario:{planted:false,atBomb:true}});
-  assert.equal(getGoal(state),"Knock out the enemy, then place your bomb before 35 seconds run out.");
-  assert.equal(getSuggestedMove(state),"decoy");
-  const result = resolveMove(state,"peek");
-  const feedback = describeMoveResult(state,"peek",result);
-  assert.match(feedback,/^You peeked/);
-  assert.equal((feedback.match(/\./g) || []).length,1);
-  assert.match(getGoal(result.state),/before .* seconds run out\./);
-});
-
-test("move feedback ties health loss to enemy hits and the exposure that caused it",() => {
-  const before = createRound({level:1,seed:1,scenario:{planted:false,atBomb:true}});
-  const after = {...before,health:60};
-  const hitResult = {state:after,events:[{type:"enemy-fire",enemyId:"enemy-1"},{type:"hit",target:"hero",enemyId:"enemy-1",health:60}]};
-  const reasons = [
-    ["peek","you were exposed while peeking"],
-    ["hold","you were still in the open while holding position"],
-    ["sprint","you were sprinting in the open"],
-    ["decoy","the decoy noise drew enemy fire"],
-    ["plant","you were exposed while placing your bomb"],
-    ["defuse","you were exposed while switching off their bomb"]
-  ];
-  for (const [move,reason] of reasons) {
-    assert.match(describeMoveResult(before,move,hitResult),new RegExp(`shot you for 40% because ${reason}`,"i"));
+test("countered, neutral and losing enemies produce exactly 0, 15 and 30 damage",() => {
+  const config = CLUTCH_DIFFICULTY_CONFIG.moves.stand;
+  for (const [plan,outcome,damage] of [[config.beats,"beaten",0],[config.neutral,"neutral",15],[config.loses,"losing",30]]) {
+    const state = createRound({level:1,seed:1});
+    state.enemies[0].plan = plan;
+    const result = resolveMove(state,"stand");
+    assert.equal(result.events.find(event => event.type === "plan-resolved").outcome,outcome);
+    assert.equal(result.state.health,100-damage);
+    assert.equal(result.events.find(event => event.type === "hit")?.damage || 0,damage);
+    assert.equal(result.state.won,outcome === "beaten");
   }
-  const missed = {state:before,events:[{type:"enemy-fire",enemyId:"enemy-1"},{type:"miss",target:"hero",enemyId:"enemy-1"}]};
-  assert.doesNotMatch(describeMoveResult(before,"peek",missed),/shot you for|lost \d+% health/);
 });
 
-test("same seed and move sequence produce identical states and animation events",() => {
+test("one move resolves every living enemy independently and emits animation events",() => {
+  const state = createRound({level:2,seed:9});
+  state.enemies[0].plan = "charging";
+  state.enemies[1].plan = "waiting";
+  const result = resolveMove(state,"stand");
+  assert.equal(result.state.enemies[0].status,"eliminated");
+  assert.equal(result.state.enemies[1].status,"active");
+  assert.equal(result.state.health,85);
+  assert.ok(result.events.some(event => event.type === "shot" && event.enemyId === "enemy-1"));
+  assert.ok(result.events.some(event => event.type === "enemy-fire" && event.enemyId === "enemy-2"));
+  assert.ok(result.events.some(event => event.type === "hit" && event.damage === 15 && event.plan === "waiting"));
+  assert.ok(result.events.some(event => event.type === "plan-change" && event.enemyId === "enemy-2"));
+});
+
+test("hidden plans become visible only after that enemy has acted",() => {
+  const state = createRound({level:5,seed:"hidden-plans"});
+  assert.equal(getEnemyPlan(state.enemies[0]),null);
+  assert.equal(getEnemyPlan(state.enemies[1]),null);
+  assert.ok(getEnemyPlan(state.enemies[2]));
+  assert.notEqual(state.enemies[0].plan,state.enemies[1].plan);
+  assert.notEqual(state.enemies[0].plan,state.enemies[2].plan);
+  assert.notEqual(state.enemies[1].plan,state.enemies[2].plan);
+
+  const hiddenEnemy = state.enemies[0];
+  hiddenEnemy.plan = "waiting";
+  const result = resolveMove(state,"stand");
+  assert.equal(result.state.enemies[0].hasActed,true);
+  assert.ok(getEnemyPlan(result.state.enemies[0]));
+  assert.ok(result.events.some(event => event.type === "plan-resolved" && event.enemyId === hiddenEnemy.id));
+});
+
+test("enemies sometimes repeat a plan once, then switch to a different plan",() => {
+  let observedRepeat = false;
+  for (let seed=1;seed<=200 && !observedRepeat;seed++) {
+    let state = createRound({level:1,seed});
+    const firstPlan = state.enemies[0].plan;
+    const neutralMove = plan => Object.entries(CLUTCH_DIFFICULTY_CONFIG.moves).find(([,move]) => move.neutral === plan)[0];
+    state = resolveMove(state,neutralMove(firstPlan)).state;
+    if (state.enemies[0].plan !== firstPlan) continue;
+    observedRepeat = true;
+    state = resolveMove(state,neutralMove(firstPlan)).state;
+    assert.notEqual(state.enemies[0].plan,firstPlan);
+  }
+  assert.equal(observedRepeat,true);
+});
+
+test("seeded enemy plans and move outcomes are reproducible",() => {
   const first = carefulRound(5,"replayable-seed");
   const second = carefulRound(5,"replayable-seed");
   assert.deepEqual(first,second);
-  assert.ok(first.events.some(event => event.type === "shot"));
-  assert.ok(first.events.some(event => event.type === "enemy-volley"));
+  assert.ok(first.events.some(event => event.type === "plan-resolved"));
+  assert.ok(first.events.some(event => event.type === "hit" || event.type === "enemy-down"));
+
+  const state = createRound({level:3,seed:"tie-seed"}), choices = ["stand","flank","duck"];
+  const pickOne = chooseSeeded(state,choices), pickTwo = chooseSeeded(state,choices);
+  assert.deepEqual(pickOne,pickTwo);
+  assert.ok(choices.includes(pickOne.choice));
+  assert.notEqual(pickOne.state.rngState,state.rngState);
 });
 
-test("seeded tie choices are repeatable and do not mutate the source state",() => {
-  const state = createRound({level:3,seed:"tie-seed"}), choices = ["peek","hold","sprint"];
-  const first = chooseSeeded(state,choices), second = chooseSeeded(state,choices);
-  assert.deepEqual(first,second);
-  assert.ok(choices.includes(first.choice));
-  assert.notEqual(first.state.rngState,state.rngState);
+test("practice scenarios provide original robot positions without fixed outcomes",() => {
+  const scenario = PRACTICE_ROUNDS[0];
+  const state = createRound({level:1,seed:"practice-start",scenario});
+  assert.equal(state.enemies.length,1);
+  assert.equal(state.enemies[0].status,"active");
+  assert.equal(Object.hasOwn(state,"answer"),false);
+  assert.equal(Object.hasOwn(state,"kills"),false);
+  assert.equal(Object.hasOwn(state,"planted"),false);
+  assert.deepEqual(state.hero.position,[scenario.units[0][1],scenario.units[0][2]]);
 });
 
-test("move effects change meters and repeated peeks become less effective",() => {
-  const base = {...createRound({level:2,seed:15,scenario:{planted:true,atBomb:false}}),noise:35};
-  const sprint = resolveMove(base,"sprint");
-  assert.ok(sprint.state.noise > base.noise);
-  assert.ok(sprint.state.secondsLeft < base.secondsLeft);
-  assert.equal(sprint.state.atBomb,true);
-  assert.notDeepEqual(sprint.state.hero.position,base.hero.position);
-  assert.ok(sprint.events.some(event => event.type === "move-to-bomb"));
-  const noisy = {...base,noise:80,rngState:base.rngState};
-  const quietResult = resolveMove(base,"hold");
-  const noisyResult = resolveMove(noisy,"hold");
-  assert.ok(quietResult.state.noise < base.noise);
-  assert.ok(noisyResult.events.find(event => event.type === "enemy-volley").hitChance > quietResult.events.find(event => event.type === "enemy-volley").hitChance);
+test("goal and move feedback explain the objective and actual cause of damage",() => {
+  const state = createRound({level:1,seed:2});
+  state.enemies[0].plan = "waiting";
+  assert.match(getGoal(state),/Knock out every enemy.*1 enemy left; 5 turns left/);
+  assert.doesNotMatch(getGoal(state),/bomb|noise|seconds/i);
+  const result = resolveMove(state,"stand");
+  const feedback = describeMoveResult(state,"stand",result);
+  assert.match(feedback,/You stood and shot/);
+  assert.match(feedback,/waiting in cover hit you for 15 Health/);
+  assert.equal((feedback.match(/[.!?]/g) || []).length,1);
 
-  const firstPeek = resolveMove(base,"peek");
-  const secondPeek = resolveMove(firstPeek.state,"peek");
-  const firstAccuracy = firstPeek.events.find(event => event.type === "aim").accuracy;
-  const secondAccuracy = secondPeek.events.find(event => event.type === "aim").accuracy;
-  assert.ok(secondAccuracy < firstAccuracy);
-  assert.ok(secondPeek.events.some(event => event.type === "shot"));
+  const killState = createRound({level:1,seed:4});
+  killState.enemies[0].plan = "charging";
+  assert.match(describeMoveResult(killState,"stand",resolveMove(killState,"stand")),/charging enemy went down/);
 });
 
-test("decoy diverts one enemy and round scoring includes result, health, time and streak",() => {
-  const state = createRound({level:5,seed:77,scenario:{planted:true,atBomb:true}});
-  const decoy = resolveMove(state,"decoy");
-  assert.equal(decoy.state.enemies.filter(enemy => enemy.status === "distracted").length,1);
-  assert.ok(decoy.events.some(event => event.type === "decoy"));
+test("round ends on victory, zero Health or no turns and uses fair turn-based scoring",() => {
+  const won = createRound({level:1,seed:8});
+  won.enemies[0].plan = "charging";
+  const finishedWin = resolveMove(won,"stand").state;
+  assert.equal(finishedWin.complete,true);
+  assert.equal(finishedWin.won,true);
+  const score = scoreRound(finishedWin,2);
+  assert.equal(score.health,CLUTCH_DIFFICULTY_CONFIG.maxHealth*CLUTCH_DIFFICULTY_CONFIG.scoring.health);
+  assert.equal(score.turns,4*CLUTCH_DIFFICULTY_CONFIG.scoring.turn);
+  assert.equal(score.streakBonus,2*CLUTCH_DIFFICULTY_CONFIG.scoring.streak);
+  assert.equal(score.total,score.result+score.health+score.turns+score.streakBonus);
 
-  const finished = carefulRound(1,21).state;
-  const score = scoreRound(finished,3);
-  assert.equal(score.won,finished.won);
-  assert.equal(score.health,Math.round(finished.health*CLUTCH_DIFFICULTY_CONFIG.scoring.health));
-  assert.equal(score.time,Math.round(finished.secondsLeft*CLUTCH_DIFFICULTY_CONFIG.scoring.time));
-  assert.equal(score.streakBonus,finished.won ? 3*CLUTCH_DIFFICULTY_CONFIG.scoring.streak : 0);
-  assert.equal(score.total,score.result+score.health+score.time+score.streakBonus);
-  const winScore = scoreRound({...finished,won:true},3);
-  const lossScore = scoreRound({...finished,won:false},3);
-  assert.equal(winScore.streakBonus,3*CLUTCH_DIFFICULTY_CONFIG.scoring.streak);
+  const lost = createRound({level:1,seed:11});
+  lost.enemies[0].plan = "waiting";
+  lost.turnsLeft = 1;
+  const finishedLoss = resolveMove(lost,"stand").state;
+  assert.equal(finishedLoss.complete,true);
+  assert.equal(finishedLoss.won,false);
+  const lossScore = scoreRound(finishedLoss,2);
   assert.equal(lossScore.streakBonus,0);
+  assert.ok(lossScore.total > 0);
+  assert.ok(lossScore.result < score.result);
 });
 
-test("a strong loss earns a fair share of the equivalent win score",() => {
-  const finished = {...carefulRound(1,21).state,health:80,secondsLeft:20};
-  const win = scoreRound({...finished,won:true},3);
-  const loss = scoreRound({...finished,won:false},3);
-
-  assert.equal(CLUTCH_DIFFICULTY_CONFIG.scoring.win,600);
-  assert.equal(CLUTCH_DIFFICULTY_CONFIG.scoring.loss,300);
-  assert.equal(win.health,480);
-  assert.equal(win.time,60);
-  assert.equal(win.streakBonus,240);
-  assert.equal(loss.health,480);
-  assert.equal(loss.time,60);
-  assert.equal(loss.streakBonus,0);
-  assert.equal(loss.total,840);
-  assert.ok(loss.total/win.total >= .6);
+test("time buckets convert remaining turns at ten seconds per turn",() => {
+  assert.equal(getTimeBucket(0),"0-14");
+  assert.equal(getTimeBucket(1),"0-14");
+  assert.equal(getTimeBucket(2),"15-29");
+  assert.equal(getTimeBucket(3),"30-59");
+  assert.equal(getTimeBucket(6),"60+");
 });
 
-test("aggregate lookup matches the full situation and hides percentages below ten cases",() => {
-  const situation = {side:"attacker",enemies:2,planted:true,timeBucket:"30-59"};
+test("aggregate lookup keys only enemy count and turns bucket with the ten-case threshold",() => {
+  const situation = {enemies:2,timeBucket:"30-59"};
   const stats = {version:1,situations:[
     {...situation,cases:9,wins:8},
-    {side:"attacker",enemies:2,planted:true,timeBucket:"15-29",cases:40,wins:30}
+    {enemies:2,timeBucket:"15-29",cases:40,wins:30}
   ]};
   assert.deepEqual(lookupSituationStats(stats,situation),{status:"rare",cases:9});
   stats.situations[0] = {...situation,cases:10,wins:6};
   assert.deepEqual(lookupSituationStats(stats,situation),{status:"available",cases:10,wins:6,percent:60});
   assert.deepEqual(lookupSituationStats({version:1,situations:[]},situation),{status:"rare",cases:0});
   assert.deepEqual(lookupSituationStats(null,situation),{status:"unavailable"});
+});
+
+test("careful choices approach the hardest-level target and expose the unavoidable level-one rate",t => {
+  const trials = 3000;
+  const wins = [1,5].map(level => {
+    let won = 0;
+    for (let seed=1;seed<=trials;seed++) if (carefulRound(level,seed).state.won) won++;
+    return won/trials;
+  });
+  t.diagnostic(`careful win rates: level 1 ${(wins[0]*100).toFixed(1)}%, level 5 ${(wins[1]*100).toFixed(1)}%`);
+  assert.equal(wins[0],1,"a visible plan with one enemy can always be countered under the specified rules");
+  assert.ok(wins[1] >= .2 && wins[1] <= .3,`level 5 careful win rate should be near one-quarter: ${wins[1]}`);
 });

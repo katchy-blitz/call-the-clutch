@@ -65,17 +65,17 @@ function collectSituations(round,players,time) {
     const bucket = timeBucket(remainingSeconds(round,time));
     if (!bucket) continue;
     const situation = {side,enemies,planted:round.planted,timeBucket:bucket,teamId:lone[0].teamId};
-    const key = `${side}|${enemies}|${round.planted ? 1 : 0}|${bucket}`;
+    const key = `${side}|${enemies}|${bucket}`;
     if (!round.situations.has(key)) round.situations.set(key,situation);
   }
 }
 
 function aggregateCompletedRound(round,winnerTeamId,aggregate) {
   for (const situation of round.situations.values()) {
-    const key = `${situation.side}|${situation.enemies}|${situation.planted ? 1 : 0}|${situation.timeBucket}`;
+    const key = `${situation.enemies}|${situation.timeBucket}`;
     let totals = aggregate.get(key);
     if (!totals) {
-      totals = {side:situation.side,enemies:situation.enemies,planted:situation.planted,timeBucket:situation.timeBucket,cases:0,wins:0};
+      totals = {enemies:situation.enemies,timeBucket:situation.timeBucket,cases:0,wins:0};
       aggregate.set(key,totals);
     }
     totals.cases++;
@@ -148,7 +148,7 @@ async function processFile(file,aggregate) {
 }
 
 function sortedSituations(aggregate) {
-  return Array.from(aggregate.values()).sort((a,b) => a.side.localeCompare(b.side) || a.enemies-b.enemies || Number(a.planted)-Number(b.planted) || TIME_BUCKET_ORDER.get(a.timeBucket)-TIME_BUCKET_ORDER.get(b.timeBucket));
+  return Array.from(aggregate.values()).sort((a,b) => a.enemies-b.enemies || TIME_BUCKET_ORDER.get(a.timeBucket)-TIME_BUCKET_ORDER.get(b.timeBucket));
 }
 
 async function generateStats({inputDir=process.env.CTC_REAL_ROUNDS_DIR,outputFile=path.join(PROJECT_ROOT,"stats.json"),projectRoot=PROJECT_ROOT}={}) {

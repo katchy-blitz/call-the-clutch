@@ -118,7 +118,7 @@ function createBoothServer(options={}) {
 
   function chooseClutchMove(state,votes) {
     const counts = clutchVoteCounts(votes);
-    if (!counts.total) return {state,move:"hold",counts};
+    if (!counts.total) return {state,move:"stand",counts};
     const highest = Math.max(...Object.values(counts.choices));
     const tied = Object.keys(counts.choices).filter(choice => counts.choices[choice] === highest).sort();
     if (tied.length === 1) return {state,move:tied[0],counts};
@@ -132,7 +132,7 @@ function createBoothServer(options={}) {
     let selectedMove = selected.move;
     room.clutch.state = selected.state;
     const legal = CLUTCH_ENGINE.getLegalMoves(room.clutch.state);
-    if (!legal.includes(selectedMove)) selectedMove = "hold";
+    if (!legal.includes(selectedMove)) selectedMove = "stand";
     const resolved = CLUTCH_ENGINE.resolveMove(room.clutch.state,selectedMove);
     room.clutch.state = resolved.state; room.clutch.events = resolved.events;
     room.clutch.selectedMove = selectedMove; room.clutch.voteCounts = selected.counts; room.clutch.practiceActive = false;

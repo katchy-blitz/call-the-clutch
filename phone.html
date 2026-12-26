@@ -20,7 +20,9 @@
     #win{color:var(--gold);background:#4a3a0a}
     #lose{color:var(--red);background:#4a0f22}
     .move-vote{color:var(--cyan);font-size:clamp(1rem,5vw,1.3rem)}
+    .move-vote strong{display:block}
     .move-vote small{display:block;color:var(--dim);font-size:.72rem;font-weight:500;margin-top:5px}
+    .beats-chip{display:inline-block;margin-top:5px;padding:2px 6px;border:1px solid #57618f;border-radius:999px;color:var(--cyan);font-size:.62rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
     button:disabled{opacity:.42;cursor:default}
     button:focus-visible{outline:3px solid var(--cyan);outline-offset:3px}
     #status{min-height:3.1em;font-size:1.1rem}
@@ -31,7 +33,7 @@
     <p class="dim">CALL THE CLUTCH</p>
     <h1 id="game-title">Booth vs You</h1>
     <p id="room"></p>
-    <h2 id="prompt">Will the lone player win?</h2>
+    <h2 id="prompt">What should the gold robot do?</h2>
     <div class="calls" id="calls">
       <button id="win" type="button">They win</button>
       <button id="lose" type="button">They lose</button>
@@ -49,7 +51,7 @@
     const clutchEngine = window.ClutchEngine;
     const moveNames = Object.fromEntries(Object.keys(clutchEngine.CLUTCH_DIFFICULTY_CONFIG.moves).map(move => {
       const info = clutchEngine.getMoveInfo(move);
-      return [move,[info.label,info.hint]];
+      return [move,[info.label,info.description,info.chip]];
     }));
     const makeVoterId = () => typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `voter-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
     const voterId = (() => {
@@ -77,19 +79,19 @@
     function updateMode(data) {
       if (data.mode === "clutch") {
         currentMode = "clutch"; currentRoundNumber = data.roundNumber; currentMomentNumber = data.momentNumber;
-        title.textContent = "Be the Clutch"; prompt.textContent = data.phase === "tutorial" ? "Quick tour on the big screen" : data.phase === "practice" ? "Try any move. Nothing is lost." : "Choose the lone player's next move";
+        title.textContent = "Be the Clutch"; prompt.textContent = data.phase === "tutorial" ? "Quick tour on the big screen" : data.phase === "practice" ? "Try any move. Nothing is lost." : "Choose the gold robot's move";
         const legal = data.phase === "voting" || data.phase === "practice" ? data.availableChoices || [] : [];
         const signature = legal.join("|");
         if (calls.dataset.mode !== "clutch" || calls.dataset.choices !== signature) {
           calls.dataset.mode = "clutch"; calls.dataset.choices = signature;
           calls.innerHTML = legal.map(choice => {
-            const info = moveNames[choice] || [choice,"Choose this move"];
-            return `<button class="move-vote" type="button" data-choice="${choice}">${info[0]}<small>${info[1]}</small></button>`;
+            const info = moveNames[choice] || [choice,"Choose this move","" ];
+            return `<button class="move-vote" type="button" data-choice="${choice}"><strong>${info[0]}</strong><small>${info[1]}</small><span class="beats-chip">${info[2]}</span></button>`;
           }).join("");
           buttons = Array.from(calls.querySelectorAll("button"));
           buttons.forEach(button => button.onclick = () => vote(button.dataset.choice));
         }
-        roundLabel.textContent = `Level ${data.roundNumber} · Moment ${data.momentNumber}`;
+        roundLabel.textContent = `Level ${data.roundNumber} · Turn ${data.momentNumber}`;
       } else {
         if (currentMode === "clutch") { calls.innerHTML = classicCalls; calls.dataset.mode = "classic"; wireClassicButtons(); }
         currentMode = "classic"; currentRoundNumber = data.roundNumber; currentMomentNumber = 0;
