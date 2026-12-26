@@ -33,7 +33,7 @@
       {enemies:3,turns:3,decisionSeconds:7,hiddenPlans:1,repeatPlanChance:.5},
       {enemies:3,turns:2,decisionSeconds:6,hiddenPlans:2,repeatPlanChance:0}
     ],
-    scoring:{win:250,loss:125,health:2,turn:40,streak:50}
+    scoring:{win:250,loss:25,health:2,turn:40,streak:50}
   });
 
   function hashSeed(seed) {
@@ -258,8 +258,9 @@
     if (!state || !state.complete) throw new RangeError("Cannot score an unfinished round");
     const scoring = CLUTCH_DIFFICULTY_CONFIG.scoring;
     const result = state.won ? scoring.win : scoring.loss;
-    const health = Math.round(state.health*scoring.health);
-    const turns = Math.round(state.turnsLeft*scoring.turn);
+    const zeroHealthLoss = !state.won && state.health <= 0;
+    const health = zeroHealthLoss ? 0 : Math.round(state.health*scoring.health);
+    const turns = zeroHealthLoss ? 0 : Math.round(state.turnsLeft*scoring.turn);
     const streakBonus = state.won ? Math.max(0,Math.floor(streak))*scoring.streak : 0;
     return {won:state.won,result,health,turns,streakBonus,total:result+health+turns+streakBonus};
   }

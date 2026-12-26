@@ -128,6 +128,10 @@ body.booth-clutch-layout #bottom{max-height:44vh;overflow:hidden}
 .booth-panel .booth-actions button{padding:6px 10px;font-size:.82rem}
 }
 body.clutch-result-layout #top{max-height:46vh}
+body.clutch-layout.clutch-feedback-layout #top{max-height:none;overflow:visible;padding-block:4px 0}
+body.clutch-layout.clutch-feedback-layout #top .clutch-goal{margin:4px auto;padding:7px 10px;font-size:clamp(.9rem,2vw,1.15rem);line-height:1.2}
+body.clutch-layout.clutch-feedback-layout #top h2{font-size:clamp(1.35rem,4.2vw,2.5rem);margin-block:2px}
+body.clutch-layout.clutch-feedback-layout #top .clutch-feedback-copy{max-width:70ch;margin:4px auto 0;white-space:normal;overflow-wrap:anywhere;line-height:1.25;font-size:clamp(.88rem,1.6vw,1rem)}
 @media(max-width:640px){
 #stage{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) auto}
 #top{grid-column:1;grid-row:1;max-height:21vh;padding-block:8px 0}
@@ -137,6 +141,11 @@ canvas{position:relative;grid-column:1;grid-row:3;inset:auto;width:100%;height:1
 body.clutch-layout #stage{grid-template-rows:auto auto minmax(0,1fr) auto}
 body.clutch-layout #top{grid-row:1;max-height:21vh}
 body.clutch-layout.clutch-result-layout #top{max-height:42vh}
+body.clutch-layout.clutch-feedback-layout #top{max-height:none;padding-block:3px 0}
+body.clutch-layout.clutch-feedback-layout #top .clutch-goal{margin:3px auto;padding:5px 8px;font-size:.92rem;line-height:1.15}
+body.clutch-layout.clutch-feedback-layout #top .clutch-meta{gap:6px;margin-bottom:3px;font-size:.78rem}
+body.clutch-layout.clutch-feedback-layout #top h2{font-size:clamp(1.25rem,5vw,1.8rem)}
+body.clutch-layout.clutch-feedback-layout #top .clutch-feedback-copy{max-width:38ch;font-size:.88rem;line-height:1.2}
 body.clutch-layout canvas{grid-row:3}
 body.clutch-layout #bottom{grid-row:4;max-height:34vh}
 body.clutch-layout .move-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
@@ -201,6 +210,14 @@ $("mute").onclick = () => { muted = !muted; $("mute").textContent = muted ? "Sou
 /* arena */
 function size() { const d = Math.min(devicePixelRatio || 1, 2); W = cv.clientWidth; H = cv.clientHeight; cv.width = W*d; cv.height = H*d; g.setTransform(d,0,0,d,0,0); }
 addEventListener("resize", size);
+function setClutchFeedbackLayout(enabled) {
+  const active = document.body.classList.contains("clutch-feedback-layout");
+  if (active !== enabled) { document.body.classList.toggle("clutch-feedback-layout",enabled); size(); }
+}
+function setClutchResultLayout(enabled) {
+  const active = document.body.classList.contains("clutch-result-layout");
+  if (active !== enabled) { document.body.classList.toggle("clutch-result-layout",enabled); size(); }
+}
 function P(x, y, z=0) { // tilted camera
   const depth = (y + 8) / 86, k = .72 + .34*depth, s = Math.min(W/122, H/108);
   return [W/2 + (x-50)*s*k, H*.53 + ((y-35)*.74 - z)*s*k, s*k];
@@ -211,36 +228,106 @@ function ring(x, y, r, color, w=2, fill) {
   if (fill) { g.fillStyle = fill; g.fill(); } g.strokeStyle = color; g.lineWidth = w; g.stroke();
 }
 function label(text, p, color, px) { g.font = `700 ${px}px "Chakra Petch",system-ui`; g.textAlign = "center"; g.lineWidth = 4; g.lineJoin = "round"; g.strokeStyle = "#070a1a"; g.strokeText(text,p[0],p[1]); g.fillStyle = color; g.fillText(text,p[0],p[1]); }
+function clutchPlanFontSize(width,height) { return Math.max(14,Math.min(20,width/24,height/12)); }
+function clutchRectsOverlap(a,b) { return !(a.right<=b.left || a.left>=b.right || a.bottom<=b.top || a.top>=b.bottom); }
+function clutchActorLayoutBounds(base,identityPoint,identityWidth,identityFontSize,fallen,me=false,dir=1) {
+  const visualScale = base[2]*2.3*(me?1.13:1);
+  const corners = [[-2.8,-10.5],[4.6,-10.5],[4.6,.3],[-2.8,.3]], angles = fallen ? [0,.3,.6,.9,1.2,1.35] : [-.2,0,.2];
+  let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
+  for (const angle of angles) for (const [x,y] of corners) {
+    const projectedX = dir*(x*Math.cos(angle)-y*Math.sin(angle))*visualScale;
+    const projectedY = (x*Math.sin(angle)+y*Math.cos(angle))*visualScale;
+    minX = Math.min(minX,projectedX); maxX = Math.max(maxX,projectedX);
+    minY = Math.min(minY,projectedY); maxY = Math.max(maxY,projectedY);
+  }
+  const robot = {left:base[0]+minX-visualScale*.3,right:base[0]+maxX+visualScale*.3,top:base[1]+minY-visualScale*.3,bottom:base[1]+maxY+visualScale*.3};
+  const name = {left:identityPoint[0]-identityWidth/2-4,right:identityPoint[0]+identityWidth/2+4,top:identityPoint[1]-identityFontSize-4,bottom:identityPoint[1]+identityFontSize*.4+4};
+  return [robot,name];
+}
+function clutchPlanBadgeMetrics(text,fontSize,maxWidth,measureText) {
+  const lines = [];
+  for (const word of text.split(" ")) {
+    const current = lines.length ? `${lines[lines.length-1]} ${word}` : word;
+    if (measureText(current)>maxWidth-20 && lines.length) lines.push(word);
+    else if (lines.length) lines[lines.length-1] = current;
+    else lines.push(word);
+  }
+  return {
+    lines,
+    width:Math.min(maxWidth,Math.max(72,Math.max(...lines.map(measureText))+22)),
+    height:lines.length*fontSize*1.15+14
+  };
+}
+function clutchFindPlanBadge(anchor,width,height,occupied,canvasWidth,canvasHeight) {
+  const min = 8, maxLeft = canvasWidth-width-min, maxTop = canvasHeight-height-min;
+  if (maxLeft<min || maxTop<min) return null;
+  const startLeft = Math.max(min,Math.min(maxLeft,anchor[0]-width/2));
+  const startTop = Math.max(min,Math.min(maxTop,anchor[1]-height-10));
+  const step = 12, maxRadius = Math.ceil(Math.max(canvasWidth,canvasHeight)/step);
+  for (let radius=0;radius<=maxRadius;radius++) {
+    for (let dy=-radius;dy<=radius;dy++) for (let dx=-radius;dx<=radius;dx++) {
+      if (Math.max(Math.abs(dx),Math.abs(dy))!==radius) continue;
+      const left = startLeft+dx*step, top = startTop+dy*step;
+      if (left<min || top<min || left>maxLeft || top>maxTop) continue;
+      const placement = {left,top,right:left+width,bottom:top+height};
+      if (occupied.every(box => !clutchRectsOverlap(placement,box))) return placement;
+    }
+  }
+  return null;
+}
+function clutchPlanBadgeCandidates(anchor,width,height,obstacles,canvasWidth,canvasHeight,limit=40) {
+  const min = 8, maxLeft = canvasWidth-width-min, maxTop = canvasHeight-height-min, candidates = [];
+  if (maxLeft<min || maxTop<min) return candidates;
+  const step = canvasWidth<640 ? 12 : 20;
+  for (let top=min;top<=maxTop;top+=step) for (let left=min;left<=maxLeft;left+=step) {
+    const placement = {left,top,right:left+width,bottom:top+height};
+    if (obstacles.every(box => !clutchRectsOverlap(placement,box))) {
+      placement.distance = Math.hypot(left+width/2-anchor[0],top+height/2-anchor[1]);
+      candidates.push(placement);
+    }
+  }
+  return candidates.sort((a,b) => a.distance-b.distance).slice(0,limit).map(({distance,...placement}) => placement);
+}
+function clutchArrangePlanBadges(requests,obstacles,canvasWidth,canvasHeight) {
+  const placements = new Array(requests.length), candidates = requests.map(request => clutchPlanBadgeCandidates(request.anchor,request.width,request.height,obstacles,canvasWidth,canvasHeight));
+  if (candidates.some(options => !options.length)) return null;
+  const order = requests.map((_,index) => index).sort((a,b) => candidates[a].length-candidates[b].length);
+  function search(depth,occupied) {
+    if (depth===order.length) return true;
+    const index = order[depth];
+    for (const placement of candidates[index]) {
+      if (occupied.some(box => clutchRectsOverlap(placement,box))) continue;
+      placements[index] = placement;
+      if (search(depth+1,[...occupied,placement])) return true;
+    }
+    return false;
+  }
+  return search(0,obstacles) ? placements : null;
+}
 function roundBox(x,y,w,h,r,fill,stroke,lw=.16) {
   g.beginPath(); g.moveTo(x+r,y); g.arcTo(x+w,y,x+w,y+h,r); g.arcTo(x+w,y+h,x,y+h,r); g.arcTo(x,y+h,x,y,r); g.arcTo(x,y,x+w,y,r); g.closePath();
   g.fillStyle = fill; g.fill();
   if (stroke) { g.lineWidth = lw; g.strokeStyle = stroke; g.stroke(); }
 }
-function drawPlanBadge(text,position,color,occupied=[]) {
-  const point = P(position[0],position[1],30), fontSize = Math.max(15,Math.min(22,point[2]*2.7)), maxWidth = Math.max(100,Math.min(260,W-16));
+function drawPlanBadge(text,position,color,occupied=[],placement=null) {
+  const point = P(position[0],position[1],30), fontSize = clutchPlanFontSize(W,H), maxWidth = Math.max(72,Math.min(W<640?150:260,W-20));
   g.save(); g.font = `700 ${fontSize}px "Chakra Petch",system-ui`;
-  const lines = [];
-  for (const word of text.split(" ")) {
-    const current = lines.length ? `${lines[lines.length-1]} ${word}` : word;
-    if (g.measureText(current).width > maxWidth-20 && lines.length) lines.push(word);
-    else if (lines.length) lines[lines.length-1] = current;
-    else lines.push(word);
+  const {lines,width,height} = clutchPlanBadgeMetrics(text,fontSize,maxWidth,value => g.measureText(value).width);
+  const bounds = placement || clutchFindPlanBadge(point,width,height,occupied,W,H);
+  if (!bounds) { g.restore(); return null; }
+  occupied.push(bounds);
+  const anchor = P(position[0],position[1],18), edgeX = Math.max(bounds.left+8,Math.min(bounds.right-8,anchor[0])), edgeY = Math.max(bounds.top+8,Math.min(bounds.bottom-8,anchor[1]));
+  if (Math.hypot(anchor[0]-edgeX,anchor[1]-edgeY)>8) {
+    g.save(); line([edgeX,edgeY],anchor,"rgba(255,154,170,.8)",1.5); g.restore();
   }
-  const width = Math.min(maxWidth,Math.max(72,Math.max(...lines.map(lineText => g.measureText(lineText).width))+22));
-  const height = lines.length*fontSize*1.15+14;
-  const left = Math.max(8,Math.min(W-width-8,point[0]-width/2));
-  const startTop = Math.max(8,Math.min(H-height-8,point[1]-height-8));
-  const candidates = [startTop];
-  for (let offset=height+4;offset<H;offset+=height+4) candidates.push(startTop-offset,startTop+offset);
-  const top = candidates.map(candidate => Math.max(8,Math.min(H-height-8,candidate))).find(candidate => occupied.every(box => left+width<=box.left || left>=box.right || candidate+height<=box.top || candidate>=box.bottom)) ?? startTop;
-  occupied.push({left,right:left+width,top,bottom:top+height});
-  roundBox(left,top,width,height,7,"rgba(7,10,26,.94)",color,1.5);
+  roundBox(bounds.left,bounds.top,width,height,7,"rgba(7,10,26,.94)",color,1.5);
   g.textAlign = "center"; g.textBaseline = "middle"; g.lineWidth = 3; g.lineJoin = "round"; g.strokeStyle = "#070a1a"; g.fillStyle = color;
   lines.forEach((lineText,index) => {
-    const y = top+7+fontSize*.575+index*fontSize*1.15;
-    g.strokeText(lineText,left+width/2,y); g.fillText(lineText,left+width/2,y);
+    const y = bounds.top+7+fontSize*.575+index*fontSize*1.15;
+    g.strokeText(lineText,bounds.left+width/2,y); g.fillText(lineText,bounds.left+width/2,y);
   });
   g.restore();
+  return bounds;
 }
 function drawRobot(base, me, dir, pose={}) {
   const {walk=0,aim=0,hit=0,down=0,clock=0,size:scaleFactor=1} = pose;
@@ -430,7 +517,7 @@ function drawClutchArena(now,state=clutchState,animationState=clutchAnimation,an
   }
   actors.sort((a,b) => a.position[1]-b.position[1]);
   const muzzles = {};
-  const badgeBounds = [];
+  const badgeRequests = [], badgeObstacles = [];
   const totalHit = events.filter(event => event.type === "hit" && event.target === "hero").reduce((total,event) => total+event.damage,0);
   const shake = !calm && animation && totalHit >= 30 && progress < .32 ? Math.sin(progress*36)*Math.min(1.5,totalHit/30)*8*(1-progress/.32) : 0;
   g.save(); if (shake) g.translate(shake,Math.cos(progress*29)*shake*.45);
@@ -446,16 +533,28 @@ function drawClutchArena(now,state=clutchState,animationState=clutchAnimation,an
     muzzles[actor.id] = drawRobot(base,actor.me,actor.position[0] < 50 ? 1 : -1,{walk,aim,hit,down,clock:now/1000,size:2.3});
     const color = actor.me ? "#ffd23f" : actor.status === "eliminated" ? "#8b91a2" : "#ff4d5e";
     if (actor.status === "active" && !animation) ring(actor.position[0],actor.position[1],actor.me?7:5,color,2,actor.me?"rgba(255,210,63,.12)":null);
-    label(actor.me ? "LONE PLAYER" : actor.status === "eliminated" ? "POWERED DOWN" : "ENEMY",P(actor.position[0],actor.position[1],-8),color,Math.max(11,base[2]*(actor.me?3.2:2.8)));
+    const identity = actor.me ? "LONE PLAYER" : actor.status === "eliminated" ? "POWERED DOWN" : "ENEMY";
+    const identityPoint = P(actor.position[0],actor.position[1],-8), identityFontSize = Math.max(11,base[2]*(actor.me?3.2:2.8));
+    label(identity,identityPoint,color,identityFontSize);
+    badgeObstacles.push(...clutchActorLayoutBounds(base,identityPoint,g.measureText(identity).width,identityFontSize,down>.05,actor.me,actor.position[0]<50?1:-1));
     if (enemy) {
       const resolved = events.find(event => event.type === "plan-resolved" && event.enemyId === enemy.id);
       const keptPlan = planOverrides && planOverrides[enemy.id];
       if (actor.status === "active" || resolved || keptPlan) {
         const plan = clutchDisplayedPlan(enemy,events,planOverrides), info = clutchEngine.getEnemyPlanInfo(plan);
-        drawPlanBadge(info ? `${info.icon} ${info.label}` : "?",actor.position,"#ff9aaa",badgeBounds);
+        badgeRequests.push({text:info ? `${info.icon} ${info.label}` : "?",position:actor.position});
       }
     }
   }
+  const badgeLayouts = badgeRequests.map(badge => {
+    const fontSize = clutchPlanFontSize(W,H), maxWidth = Math.max(72,Math.min(W<640?150:260,W-20));
+    g.save(); g.font = `700 ${fontSize}px "Chakra Petch",system-ui`;
+    const metrics = clutchPlanBadgeMetrics(badge.text,fontSize,maxWidth,value => g.measureText(value).width);
+    g.restore();
+    return {anchor:P(badge.position[0],badge.position[1],30),...metrics};
+  });
+  const badgePlacements = clutchArrangePlanBadges(badgeLayouts,badgeObstacles,W,H);
+  if (badgePlacements) badgeRequests.forEach((badge,index) => drawPlanBadge(badge.text,badge.position,"#ff9aaa",badgeObstacles,badgePlacements[index]));
   if (animation) {
     for (const event of events) {
       if (event.type === "shot" && progress < .36 && muzzles.hero) {
@@ -490,7 +589,7 @@ const shout = (text, color) => { flash.innerHTML = `<span style="color:var(--${c
 const boardHtml = () => board.length ? "<ol>" + board.map((r,i) => `<li><span>${i+1}. ${String(r.name).replace(/[<>&]/g,"")}</span><span>${+r.score}</span></li>`).join("") + "</ol>" : "";
 function home() {
   clearTimeout(idle); if (booth) clearTimeout(booth.pollTimer); booth = null; deck = null; clutchState = null; clutchAnimation = null; clutchPracticeBase = null; clutchPracticeActive = false; mode = "home"; scene = ROUNDS[0]; flash.innerHTML = "";
-  document.body.classList.remove("clutch-layout","booth-clutch-layout","clutch-result-layout"); size();
+  document.body.classList.remove("clutch-layout","booth-clutch-layout","clutch-result-layout","clutch-feedback-layout"); size();
   $("clutch-tutorial").hidden = true; $("clutch-tutorial").innerHTML = ""; clutchTutorialStep = -1; clutchPauseStarted = 0;
   document.querySelectorAll(".tutorial-focus").forEach(element => element.classList.remove("tutorial-focus"));
   top_.innerHTML = ""; bottom.innerHTML = "";
@@ -632,7 +731,7 @@ function clutchMeta() {
 }
 function clutchScoreBreakdown(score) {
   const earned = [];
-  if (score.result > 0) earned.push(score.won ? `Win bonus ${score.result}` : `Round points ${score.result}`);
+  if (score.result > 0) earned.push(score.won ? `Win bonus ${score.result}` : `Consolation points ${score.result}`);
   if (score.health > 0) earned.push(`Health points ${score.health}`);
   if (score.turns > 0) earned.push(`Turns points ${score.turns}`);
   if (score.streakBonus > 0) earned.push(`Streak bonus ${score.streakBonus}`);
@@ -653,7 +752,7 @@ function beginClutchDecision() {
   if (clutchState.complete) { finishClutchRound(); return; }
   if (clutchState.turn > 0) { clutchResolvedPlans = null; clutchFeedback = ""; }
   const practice = clutchPracticeActive && clutchState.moment === 0;
-  document.body.classList.remove("clutch-result-layout");
+  setClutchResultLayout(false); setClutchFeedbackLayout(false);
   clutchAnimation = null; mode = "clutch-decision"; secsLeft = clutchState.decisionSeconds;
   clutchDeadline = practice ? 0 : performance.now()+clutchState.decisionSeconds*1000; clutchPauseStarted = clutchTutorialStep >= 0 ? performance.now() : 0;
   renderClutchDecision();
@@ -687,12 +786,13 @@ function chooseClutchMove(move,timedOut=false) {
   if (!timedOut) tone(move === "stand" ? 390 : move === "flank" ? 170 : 260,.16,"triangle",.16,move === "stand" ? 720 : 120);
 }
 function renderClutchAnimation(move) {
+  setClutchFeedbackLayout(true);
   if (clutchPracticeActive) {
-    top_.innerHTML = `<p class="clutch-goal">${clutchEngine.getGoal(clutchPracticeBase)}</p><div class="meta clutch-meta"><span>Level ${clutchLevel}/5</span><span>Practice turn</span><span>Streak <b>${clutchStreak}</b></span></div><h2>${clutchMoveInfo[move].label}</h2><p>Try any move. Nothing is lost.</p><p role="status">${clutchFeedback}</p>`;
-    bottom.innerHTML = `<div class="clutch-panel">${clutchMeters()}<p class="clutch-note">This is a practice result. Your real meters and score will not change.</p></div>`;
+    top_.innerHTML = `<p class="clutch-goal">${clutchEngine.getGoal(clutchPracticeBase)}</p><div class="meta clutch-meta"><span>Level ${clutchLevel}/5</span><span>Practice turn</span><span>Streak <b>${clutchStreak}</b></span></div><h2>${clutchMoveInfo[move].label}</h2><p class="clutch-feedback-copy" role="status">${clutchFeedback}</p>`;
+    bottom.innerHTML = `<div class="clutch-panel">${clutchMeters()}<p class="clutch-note">Practice only: real meters and score stay unchanged.</p></div>`;
     return;
   }
-  top_.innerHTML = `<p class="clutch-goal">${clutchEngine.getGoal(clutchState)}</p>${clutchMeta()}<h2>${clutchMoveInfo[move].label}</h2><p role="status">${clutchFeedback}</p>`;
+  top_.innerHTML = `<p class="clutch-goal">${clutchEngine.getGoal(clutchState)}</p>${clutchMeta()}<h2>${clutchMoveInfo[move].label}</h2><p class="clutch-feedback-copy" role="status">${clutchFeedback}</p>`;
   bottom.innerHTML = `<div class="clutch-panel">${clutchMeters()}<p class="clutch-note">Resolving turn ${clutchState.turn} of ${clutchState.maxTurns}…</p></div>`;
 }
 function finishClutchAnimation() {
@@ -707,6 +807,7 @@ function finishClutchAnimation() {
   else beginClutchDecision();
 }
 function finishClutchRound() {
+  setClutchFeedbackLayout(false);
   clutchStreak = clutchState.won ? clutchStreak+1 : 0;
   clutchRoundScore = clutchEngine.scoreRound(clutchState,clutchStreak);
   clutchRunScore += clutchRoundScore.total; clutchAnimation = null; mode = "clutch-result";
@@ -714,7 +815,7 @@ function finishClutchRound() {
   renderClutchResult(); updateClutchStats();
 }
 function renderClutchResult() {
-  document.body.classList.add("clutch-result-layout");
+  setClutchResultLayout(true);
   const last = clutchLevel === clutchConfig.levels.length, result = clutchState.won ? "Round won" : "Round lost";
   top_.innerHTML = `<p class="clutch-goal">${clutchEngine.getGoal(clutchState)}</p>${clutchMeta()}<h2>${result}</h2><p>Health ${Math.round(clutchState.health)} · Turns left ${clutchState.turnsLeft}</p>
     ${clutchScoreBreakdown(clutchRoundScore)}<p class="dim" id="clutch-pro-stats">Loading professional stats…</p>${last ? `<h2>Final score ${clutchRunScore}</h2>` : `<p class="dim">Run total: ${clutchRunScore}</p>`}`;
@@ -741,7 +842,7 @@ function boothStory(r) {
 }
 function boothError(message) {
   if (booth) clearTimeout(booth.pollTimer);
-  document.body.classList.remove("clutch-layout","booth-clutch-layout","clutch-result-layout"); size();
+  document.body.classList.remove("clutch-layout","booth-clutch-layout","clutch-result-layout","clutch-feedback-layout"); size();
   booth = null; mode = "home"; $("rules").hidden = true;
   top_.innerHTML = `<h2>Booth unavailable</h2><p>${message}</p>`;
   bottom.innerHTML = `<button class="go" id="booth-back">Back</button>`;
@@ -770,7 +871,7 @@ async function createBooth(gameType,buttonId) {
     const response = await fetch("/api/rooms",options);
     if (!response.ok) throw new Error("Room creation failed");
     const room = await response.json();
-    document.body.classList.remove("clutch-result-layout"); document.body.classList.toggle("clutch-layout",gameType === "clutch"); document.body.classList.toggle("booth-clutch-layout",gameType === "clutch"); size();
+    document.body.classList.remove("clutch-result-layout","clutch-feedback-layout"); document.body.classList.toggle("clutch-layout",gameType === "clutch"); document.body.classList.toggle("booth-clutch-layout",gameType === "clutch"); size();
     booth = {gameType,roomCode:room.roomCode,screenToken:room.screenToken,phase:null,roundNumber:0,momentNumber:0,clutchState:null,clutchAnimation:null,clutchFeedback:"",clutchResolvedPlans:null,tutorialSubmitting:false,practiceSubmitting:false,tutorialRequested:showTutorial,pollTimer:null,polling:false,rendered:false};
     if (showTutorial) { clutchTutorialContext = "booth"; clutchTutorialStep = 0; }
     $("rules").hidden = true; top_.innerHTML = "<h2>Opening booth</h2><p>Preparing this room's vote...</p>";
@@ -826,6 +927,7 @@ function boothClutchSituation(state) {
   return {enemies:state.enemies.length,timeBucket:clutchEngine.getTimeBucket(state.maxTurns)};
 }
 function renderBoothClutch(data) {
+  setClutchFeedbackLayout(data.phase === "animation");
   const state = data.state, activeEnemies = state.enemies.filter(enemy => enemy.status === "active").length;
   const meta = boothClutchMeta(data), counts = Object.entries(data.voteCounts || {}).map(([move,count]) => `${clutchMoveInfo[move]?.label || move} ${count}`).join(" · ");
   const practice = data.phase === "practice";
@@ -833,7 +935,7 @@ function renderBoothClutch(data) {
   if (data.phase === "tutorial") top_.innerHTML = `${goal}${meta}<h2>Quick tour</h2><p>The untimed practice move starts after you finish or skip the tour.</p>`;
   else if (practice) top_.innerHTML = `${goal}${meta}<h2>Untimed practice turn</h2><p>Try any move. Nothing is lost. Vote on a move, then the host will play it.</p>`;
   else if (data.phase === "voting") top_.innerHTML = `${goal}${meta}<h2>Choose the next move</h2><p>${activeEnemies ? `${activeEnemies} ${activeEnemies === 1 ? "enemy" : "enemies"} active` : "No enemies remain"} · The most-voted move plays.</p>${booth.clutchFeedback ? `<p role="status">${booth.clutchFeedback}</p>` : ""}`;
-  else if (data.phase === "animation") top_.innerHTML = `${goal}${meta}<h2>${clutchMoveInfo[data.selectedMove]?.label || "Move resolved"}</h2><p role="status">${booth.clutchFeedback || "The crowd's choice is playing out."}</p>`;
+  else if (data.phase === "animation") top_.innerHTML = `${goal}${meta}<h2>${clutchMoveInfo[data.selectedMove]?.label || "Move resolved"}</h2><p class="clutch-feedback-copy" role="status">${booth.clutchFeedback || "The crowd's choice is playing out."}</p>`;
   else if (data.phase === "level-done") top_.innerHTML = `${goal}${meta}<h2>${data.roundScore.won ? "Clutch secured" : "Round lost"}</h2><p>Health ${Math.round(state.health)} · Turns left ${state.turnsLeft} · Level score ${data.roundScore.total}</p>${clutchScoreBreakdown(data.roundScore)}<p class="dim">Run total: ${data.runScore}</p><p class="dim" id="booth-clutch-stats">Loading professional stats…</p>`;
   else top_.innerHTML = `${goal}${meta}<h2>Booth run complete</h2><p>Final score ${data.runScore} · ${data.roundScore?.won ? "Final level won" : "Final level lost"}</p><p class="dim" id="booth-clutch-stats">Loading professional stats…</p>`;
 

@@ -163,7 +163,7 @@ test("turn feedback groups enemies with the same plan and result",() => {
   assert.equal((feedback.match(/[.!?]/g) || []).length,1);
 });
 
-test("round ends on victory, zero Health or no turns and uses fair turn-based scoring",() => {
+test("round scoring gives a small consolation award and suppresses components at zero Health",() => {
   const won = createRound({level:1,seed:8});
   won.enemies[0].plan = "charging";
   const finishedWin = resolveMove(won,"stand").state;
@@ -181,10 +181,29 @@ test("round ends on victory, zero Health or no turns and uses fair turn-based sc
   const finishedLoss = resolveMove(lost,"stand").state;
   assert.equal(finishedLoss.complete,true);
   assert.equal(finishedLoss.won,false);
+  assert.ok(finishedLoss.health > 0);
   const lossScore = scoreRound(finishedLoss,2);
   assert.equal(lossScore.streakBonus,0);
-  assert.ok(lossScore.total > 0);
+  assert.equal(lossScore.result,25);
+  assert.equal(lossScore.health,finishedLoss.health*CLUTCH_DIFFICULTY_CONFIG.scoring.health);
+  assert.equal(lossScore.turns,0);
+  assert.equal(lossScore.total,lossScore.result+lossScore.health+lossScore.turns+lossScore.streakBonus);
   assert.ok(lossScore.result < score.result);
+
+  const zeroHealth = createRound({level:4,seed:12});
+  zeroHealth.health = 30;
+  zeroHealth.enemies.forEach(enemy => { enemy.plan = "waiting"; });
+  const finishedAtZero = resolveMove(zeroHealth,"stand").state;
+  assert.equal(finishedAtZero.complete,true);
+  assert.equal(finishedAtZero.won,false);
+  assert.equal(finishedAtZero.health,0);
+  assert.equal(finishedAtZero.turnsLeft,2);
+  const zeroHealthScore = scoreRound(finishedAtZero,2);
+  assert.equal(zeroHealthScore.result,25);
+  assert.equal(zeroHealthScore.health,0);
+  assert.equal(zeroHealthScore.turns,0);
+  assert.equal(zeroHealthScore.streakBonus,0);
+  assert.equal(zeroHealthScore.total,25);
 });
 
 test("time buckets convert remaining turns at ten seconds per turn",() => {

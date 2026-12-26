@@ -72,7 +72,7 @@ test("clutch booth host uses a compact, non-scrolling desktop layout",() => {
   assert.match(html,/\.booth-panel img\{width:min\(17vh,128px\);flex:0 0 min\(17vh,128px\)\}/);
   assert.match(html,/\.booth-info\{flex:1;min-width:0;text-align:left\}/);
   assert.match(inlineScript,/classList\.toggle\("booth-clutch-layout",gameType\s*===\s*"clutch"\)/);
-  assert.match(inlineScript,/classList\.remove\("clutch-layout","booth-clutch-layout","clutch-result-layout"\)/);
+  assert.match(inlineScript,/classList\.remove\("clutch-layout","booth-clutch-layout","clutch-result-layout","clutch-feedback-layout"\)/);
   for (const [width,height] of [[1366,768],[1280,720]]) {
     const qrSide = Math.min(height*.17,128), panelLimit = height*.44;
     assert.ok(qrSide <= 128 && qrSide < panelLimit,`QR fits the compact booth panel at ${width}x${height}`);
@@ -86,10 +86,62 @@ test("phone-width booth layout keeps its QR and information in a scroll-safe pan
   assert.match(inlineScript,/<div class="booth-panel"><img src="\$\{data\.qrCode\}"[^>]*><div class="booth-info">/);
 });
 
+test("turn feedback gets an unclipped wrapping header while booth QR and controls remain rendered",() => {
+  assert.match(html,/body\.clutch-layout\.clutch-feedback-layout #top\{max-height:none;overflow:visible/);
+  assert.match(html,/\.clutch-feedback-copy\{[^}]*white-space:normal;overflow-wrap:anywhere/);
+  assert.match(html,/body\.clutch-layout\.clutch-feedback-layout #top \.clutch-feedback-copy/);
+  const feedback = "Practice only: You ducked and countered. Three sneaking enemies hit you for 30 Health each, so your Health fell by 90. This is the complete practice feedback sentence.";
+  const soloClasses = new Set();
+  let soloSizes = 0;
+  const solo = {
+    clutchPracticeActive:true,clutchPracticeBase:clutchEngine.createRound({level:1,seed:77}),clutchState:null,
+    clutchLevel:1,clutchStreak:0,clutchFeedback:feedback,
+    clutchMoveInfo:{duck:{label:"Duck and counter"}},clutchEngine,
+    clutchMeta:() => "",clutchMeters:() => "",
+    top_:{innerHTML:""},bottom:{innerHTML:""},size() { soloSizes++; },
+    document:{body:{classList:{contains:name => soloClasses.has(name),toggle(name,value) { if (value) soloClasses.add(name); else soloClasses.delete(name); }}}}
+  };
+  vm.createContext(solo);
+  vm.runInContext(functionSlice("function setClutchFeedbackLayout(","function P("),solo);
+  vm.runInContext(functionSlice("function renderClutchAnimation(","function finishClutchAnimation("),solo);
+  solo.renderClutchAnimation("duck");
+  assert.ok(solo.top_.innerHTML.includes(feedback));
+  assert.match(solo.top_.innerHTML,/class="clutch-feedback-copy" role="status"/);
+  assert.equal(soloClasses.has("clutch-feedback-layout"),true);
+  assert.equal(soloSizes,1,"canvas resizes when the feedback header changes arena allocation");
+  assert.doesNotMatch(solo.top_.innerHTML,/Try any move\. Nothing is lost\./);
+
+  const elements = {}, boothClasses = new Set();
+  let boothSizes = 0;
+  const booth = {
+    booth:{clutchFeedback:feedback},clutchEngine,clutchMoveInfo:{duck:{label:"Duck and counter"}},
+    clutchMeters:() => "<div>Health and Turns</div>",clutchScoreBreakdown:() => "",
+    boothClutchMeta:() => "<div>Room Q7K9</div>",renderClutchTutorial() {},
+    simulateCrowd() {},finishBoothPractice() {},nextBoothRound() {},home() {},
+    top_:{innerHTML:""},bottom:{innerHTML:""},size() { boothSizes++; },document:{body:{classList:{contains:name => boothClasses.has(name),toggle(name,value) { elements.feedbackClass=[name,value]; if (value) boothClasses.add(name); else boothClasses.delete(name); }}}},
+    $:id => elements[id] || (elements[id]={onclick:null}),
+    updateBoothClutchStats() {},clutchTutorialContext:"solo"
+  };
+  vm.createContext(booth);
+  vm.runInContext(functionSlice("function setClutchFeedbackLayout(","function P("),booth);
+  vm.runInContext(functionSlice("function boothClutchMeta(","async function finishBoothTutorial("),booth);
+  const state = clutchEngine.createRound({level:4,seed:79});
+  booth.renderBoothClutch({
+    state,phase:"animation",selectedMove:"duck",roomCode:"Q7K9",roundNumber:4,momentNumber:1,
+    qrCode:"qr-image",voteCounts:{duck:2},voteCount:2,secondsLeft:0,durationSeconds:7
+  });
+  assert.ok(booth.top_.innerHTML.includes(feedback));
+  assert.match(booth.top_.innerHTML,/class="clutch-feedback-copy" role="status"/);
+  assert.match(booth.bottom.innerHTML,/src="qr-image"/);
+  assert.match(booth.bottom.innerHTML,/id="end-booth"/);
+  assert.deepEqual(elements.feedbackClass,["clutch-feedback-layout",true]);
+  assert.equal(boothSizes,1,"booth canvas resizes when feedback takes extra header space");
+});
+
 test("level-end results get enough header space to keep the score line visible",() => {
   assert.match(html,/body\.clutch-result-layout #top\{max-height:46vh\}/);
   assert.match(html,/body\.clutch-layout\.clutch-result-layout #top\{max-height:42vh\}/);
-  assert.match(inlineScript,/classList\.add\("clutch-result-layout"\)/);
+  assert.match(inlineScript,/setClutchResultLayout\(true\)/);
   assert.match(inlineScript,/classList\.remove\([^)]*"clutch-result-layout"/);
 });
 
@@ -117,7 +169,7 @@ test("solo clutch shows exactly three concise counter buttons",() => {
 test("clutch canvas scales up robots and draws plan, shot, hit and reduced-motion effects",() => {
   assert.match(inlineScript,/size:2\.3/);
   assert.match(inlineScript,/function drawPlanBadge\(/);
-  assert.match(inlineScript,/fontSize = Math\.max\(15,Math\.min\(22/);
+  assert.match(inlineScript,/function clutchPlanFontSize\(width,height\).*?width\/24,height\/12/);
   assert.match(inlineScript,/occupied\.every\(box =>/);
   assert.match(inlineScript,/getEnemyPlanInfo\(plan\)/);
   assert.match(inlineScript,/P\(actor\.position\[0\],actor\.position\[1\],-8\)/);
@@ -126,16 +178,70 @@ test("clutch canvas scales up robots and draws plan, shot, hit and reduced-motio
   assert.match(inlineScript,/!calm && animation/);
 });
 
-test("losses list only earned points and never label a loss as a win bonus",() => {
+test("plan badges avoid enemy tags and active or fallen robots at desktop and phone canvas sizes",() => {
+  const context = {};
+  vm.createContext(context);
+  vm.runInContext(functionSlice("function clutchPlanFontSize(","function drawPlanBadge("),context);
+  const scenarios = [
+    {width:1366,height:380,scale:3.1,actors:[
+      {x:680,y:280,name:"LONE PLAYER",fallen:false},
+      {x:280,y:105,name:"ENEMY",fallen:false},
+      {x:680,y:175,name:"POWERED DOWN",fallen:true},
+      {x:1080,y:245,name:"ENEMY",fallen:false}
+    ],plans:["⚡ Charging at you","▰ Waiting in cover","↗ Sneaking round the side"]},
+    {width:390,height:260,scale:2.15,actors:[
+      {x:195,y:208,name:"LONE PLAYER",fallen:false},
+      {x:72,y:82,name:"ENEMY",fallen:false},
+      {x:195,y:126,name:"POWERED DOWN",fallen:true},
+      {x:318,y:168,name:"ENEMY",fallen:false}
+    ],plans:["⚡ Charging at you","▰ Waiting in cover","↗ Sneaking round the side"]}
+  ];
+  for (const scenario of scenarios) {
+    const fontSize = context.clutchPlanFontSize(scenario.width,scenario.height);
+    assert.equal(context.clutchPlanFontSize(scenario.width,scenario.height),fontSize,"active and round-over badges use the same canvas-based font size");
+    assert.ok(fontSize>=14,"plan text remains readable at supported canvas sizes");
+    for (const enemyCount of [2,3]) {
+      const actors = scenario.actors.slice(0,enemyCount+1), occupied = [];
+      for (const actor of actors) {
+        const base = [actor.x,actor.y,scenario.scale], identity = [actor.x,actor.y+18];
+        const identityWidth = actor.name.length*fontSize*.55;
+        occupied.push(...context.clutchActorLayoutBounds(base,identity,identityWidth,fontSize*.72,actor.fallen,actor.name==="LONE PLAYER",actor.x<scenario.width/2?1:-1));
+      }
+      const requests = scenario.plans.slice(0,enemyCount).map((text,index) => {
+        const maxWidth = Math.max(72,Math.min(scenario.width<640?150:260,scenario.width-20));
+        const metrics = context.clutchPlanBadgeMetrics(text,fontSize,maxWidth,value => value.length*fontSize*.52);
+        const actor = actors[index+1];
+        return {anchor:[actor.x,actor.y-24],...metrics};
+      });
+      const placements = context.clutchArrangePlanBadges(requests,occupied,scenario.width,scenario.height);
+      assert.ok(placements,`${enemyCount} enemies fit without badge collisions at ${scenario.width}px`);
+      for (const placement of placements) {
+        for (const box of occupied) assert.equal(context.clutchRectsOverlap(placement,box),false,`badge avoids actors, names and other badges at ${scenario.width}px`);
+        occupied.push(placement);
+      }
+    }
+  }
+  const hiddenEnemy = {hidden:true,hasActed:false,plan:"sneaking"};
+  assert.equal(clutchEngine.getEnemyPlan(hiddenEnemy),null);
+  assert.equal(clutchEngine.getEnemyPlanInfo("sneaking").label,"Sneaking round the side");
+});
+
+test("solo and booth score breakdown labels consolation and omits zero-Health components",() => {
   const context = {};
   vm.createContext(context);
   vm.runInContext(functionSlice("function clutchScoreBreakdown(","function clutchMeters("),context);
-  const loss = context.clutchScoreBreakdown({won:false,total:315,result:125,health:150,turns:40,streakBonus:0});
-  assert.match(loss,/Points earned: 315/);
-  assert.match(loss,/Round points 125/);
-  assert.doesNotMatch(loss,/Win bonus|Streak bonus|points 0/);
+  const survivingLoss = context.clutchScoreBreakdown({won:false,total:195,result:25,health:170,turns:0,streakBonus:0});
+  assert.match(survivingLoss,/Points earned: 195/);
+  assert.match(survivingLoss,/Consolation points 25/);
+  assert.match(survivingLoss,/Health points 170/);
+  assert.doesNotMatch(survivingLoss,/Win bonus|Turns points|Streak bonus|points 0/);
+  const zeroHealthLoss = context.clutchScoreBreakdown({won:false,total:25,result:25,health:0,turns:0,streakBonus:0});
+  assert.match(zeroHealthLoss,/Points earned: 25/);
+  assert.match(zeroHealthLoss,/Consolation points 25/);
+  assert.doesNotMatch(zeroHealthLoss,/Health points|Turns points|Win bonus|points 0/);
   const win = context.clutchScoreBreakdown({won:true,total:490,result:250,health:200,turns:40,streakBonus:0});
   assert.match(win,/Win bonus 250/);
+  assert.match(win,/Points earned: 490/);
   assert.doesNotMatch(win,/Streak bonus 0/);
 });
 
@@ -169,7 +275,7 @@ test("solo decision clears the previous result when the next turn begins",() => 
     clutchState:{complete:false,turn:1,decisionSeconds:10},clutchPracticeActive:false,
     clutchResolvedPlans:{"enemy-1":"waiting"},clutchFeedback:"Previous turn feedback.",
     clutchTutorialStep:-1,clutchPauseStarted:0,clutchDeadline:0,secsLeft:0,mode:"clutch-animation",
-    document:{body:{classList:{remove(){}}}},performance:{now:() => 1000},
+    document:{body:{classList:{remove(){}}}},setClutchFeedbackLayout() {},setClutchResultLayout() {},performance:{now:() => 1000},
     renderClutchDecision(){ rendered = true; },renderClutchTutorial(){}
   };
   vm.createContext(context);
@@ -231,7 +337,7 @@ test("first solo practice is untimed, disposable, and hands off a full scored ti
     clutchTutorialStep:-1,clutchDeadline:0,clutchPauseStarted:0,clutchAnimation:null,
     clutchFeedback:"",clutchRunScore:0,clutchRoundScore:null,clutchMoveInfo:Object.fromEntries(Object.keys(clutchEngine.CLUTCH_DIFFICULTY_CONFIG.moves).map(move => [move,clutchEngine.getMoveInfo(move)])),
     mode:"clutch-decision",secsLeft:0,calm:true,
-    performance:{now:() => 1000},document:{body:{classList:{remove(){}}}},
+    performance:{now:() => 1000},document:{body:{classList:{remove(){}}}},setClutchFeedbackLayout() {},setClutchResultLayout() {},
     $:() => null,
     top_:{innerHTML:""},bottom:{innerHTML:"",querySelectorAll:() => []},
     renderClutchDecision(){ this.practiceMarkup = true; },renderClutchTutorial(){},renderClutchAnimation(){},
