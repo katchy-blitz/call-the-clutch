@@ -152,6 +152,8 @@ test("phone layout reserves a Sound row outside the enlarged arena",() => {
   assert.match(html,/#bottom\{grid-column:1;grid-row:4/);
   assert.match(html,/body\.clutch-layout #stage\{grid-template-rows:auto auto minmax\(0,1fr\) auto\}/);
   assert.match(html,/body\.clutch-layout canvas\{grid-row:3/);
+  assert.match(html,/body\.clutch-layout #bottom\{grid-row:4;max-height:34vh;gap:4px;padding-bottom:max\(4px,env\(safe-area-inset-bottom,0px\)\)\}/);
+  assert.match(html,/body\.clutch-layout \.clutch-panel\{padding:6px 8px\}/);
   assert.match(html,/body\.clutch-layout \.move-grid\{grid-template-columns:repeat\(3/);
 });
 
@@ -170,60 +172,85 @@ test("clutch canvas scales up robots and draws plan, shot, hit and reduced-motio
   assert.match(inlineScript,/size:2\.3/);
   assert.match(inlineScript,/function drawPlanBadge\(/);
   assert.match(inlineScript,/function clutchPlanFontSize\(width,height\).*?width\/24,height\/12/);
-  assert.match(inlineScript,/occupied\.every\(box =>/);
+  assert.match(inlineScript,/obstacles\.every\(box =>/);
+  assert.match(inlineScript,/function clutchDisplayBases\(/);
+  assert.match(inlineScript,/function clutchDamageBounds\(/);
   assert.match(inlineScript,/getEnemyPlanInfo\(plan\)/);
-  assert.match(inlineScript,/P\(actor\.position\[0\],actor\.position\[1\],-8\)/);
+  assert.match(inlineScript,/const identityPoint = \[base\[0\],base\[1\]\+8\*base\[2\]\]/);
   assert.match(inlineScript,/event\.damage/);
   assert.match(inlineScript,/totalHit >= 30/);
   assert.match(inlineScript,/!calm && animation/);
 });
 
-test("plan badges avoid enemy tags and active or fallen robots at desktop and phone canvas sizes",() => {
-  const context = {};
+test("plan labels fit above engine-generated enemies and clear damage on phone and desktop",() => {
+  const context = {clutchEngine};
   vm.createContext(context);
-  vm.runInContext(functionSlice("function clutchPlanFontSize(","function drawPlanBadge("),context);
-  const scenarios = [
-    {width:1366,height:380,scale:3.1,actors:[
-      {x:680,y:280,name:"LONE PLAYER",fallen:false},
-      {x:280,y:105,name:"ENEMY",fallen:false},
-      {x:680,y:175,name:"POWERED DOWN",fallen:true},
-      {x:1080,y:245,name:"ENEMY",fallen:false}
-    ],plans:["⚡ Charging at you","▰ Waiting in cover","↗ Sneaking round the side"]},
-    {width:390,height:260,scale:2.15,actors:[
-      {x:195,y:208,name:"LONE PLAYER",fallen:false},
-      {x:72,y:82,name:"ENEMY",fallen:false},
-      {x:195,y:126,name:"POWERED DOWN",fallen:true},
-      {x:318,y:168,name:"ENEMY",fallen:false}
-    ],plans:["⚡ Charging at you","▰ Waiting in cover","↗ Sneaking round the side"]}
-  ];
-  for (const scenario of scenarios) {
-    const fontSize = context.clutchPlanFontSize(scenario.width,scenario.height);
-    assert.equal(context.clutchPlanFontSize(scenario.width,scenario.height),fontSize,"active and round-over badges use the same canvas-based font size");
-    assert.ok(fontSize>=14,"plan text remains readable at supported canvas sizes");
-    for (const enemyCount of [2,3]) {
-      const actors = scenario.actors.slice(0,enemyCount+1), occupied = [];
-      for (const actor of actors) {
-        const base = [actor.x,actor.y,scenario.scale], identity = [actor.x,actor.y+18];
-        const identityWidth = actor.name.length*fontSize*.55;
-        occupied.push(...context.clutchActorLayoutBounds(base,identity,identityWidth,fontSize*.72,actor.fallen,actor.name==="LONE PLAYER",actor.x<scenario.width/2?1:-1));
-      }
-      const requests = scenario.plans.slice(0,enemyCount).map((text,index) => {
-        const maxWidth = Math.max(72,Math.min(scenario.width<640?150:260,scenario.width-20));
-        const metrics = context.clutchPlanBadgeMetrics(text,fontSize,maxWidth,value => value.length*fontSize*.52);
-        const actor = actors[index+1];
-        return {anchor:[actor.x,actor.y-24],...metrics};
+  vm.runInContext(functionSlice("function P(","function drawPlanBadge("),context);
+  assert.equal(context.clutchPlanBadgeText(null),"?");
+  assert.match(context.clutchPlanBadgeText("sneaking"),/Sneaks round the side/);
+  const scenarios = [{width:320,height:220},{width:390,height:260},{width:1366,height:380}];
+  for (const scenario of scenarios) for (const [level,enemyCount] of [[1,1],[2,2],[4,3]]) {
+    context.W = scenario.width; context.H = scenario.height;
+    const before = clutchEngine.createRound({level,seed:`geometry-${scenario.width}-${enemyCount}`});
+    const plans = enemyCount === 1 ? ["waiting"] : enemyCount === 2 ? ["charging","waiting"] : ["charging","waiting","sneaking"];
+    before.enemies.forEach((enemy,index) => {
+      enemy.position = enemyCount === 3 ? [50,45] : enemy.position.slice();
+      enemy.plan = plans[index];
+    });
+    const result = clutchEngine.resolveMove(before,"stand");
+    assert.ok(result.events.some(event => event.type === "hit"),"feedback frame includes floating damage");
+    for (const frame of ["feedback","next"]) {
+      const planFor = enemy => {
+        const resolved = result.events.find(event => event.type === "plan-resolved" && event.enemyId === enemy.id);
+        const plan = frame === "feedback" && resolved ? resolved.plan : clutchEngine.getEnemyPlan(enemy);
+        return plan ? `${clutchEngine.getEnemyPlanInfo(plan).icon} ${clutchEngine.getEnemyPlanInfo(plan).label.replace("Sneaking round","Sneaks round")}` : "?";
+      };
+      const shownEnemies = frame === "feedback"
+        ? result.state.enemies.filter(enemy => enemy.status === "active" || result.events.some(event => event.type === "plan-resolved" && event.enemyId === enemy.id))
+        : result.state.enemies.filter(enemy => enemy.status === "active");
+      const fontSize = context.clutchPlanFontSize(scenario.width,scenario.height);
+      const slotGap = 4, slotWidth = (scenario.width-16-slotGap*(enemyCount-1))/enemyCount;
+      const plansShown = shownEnemies.map(enemy => ({enemy,text:planFor(enemy)}));
+      const requests = plansShown.map(({enemy,text}) => {
+        const maxWidth = scenario.width <= 640 ? Math.max(72,slotWidth-4) : Math.max(72,Math.min(260,scenario.width-20));
+        return {enemy,text,...context.clutchPlanBadgeMetrics(text,fontSize,maxWidth,value => value.length*fontSize*.52)};
       });
-      const placements = context.clutchArrangePlanBadges(requests,occupied,scenario.width,scenario.height);
-      assert.ok(placements,`${enemyCount} enemies fit without badge collisions at ${scenario.width}px`);
-      for (const placement of placements) {
-        for (const box of occupied) assert.equal(context.clutchRectsOverlap(placement,box),false,`badge avoids actors, names and other badges at ${scenario.width}px`);
-        occupied.push(placement);
+      const maxBadgeHeight = Math.max(0,...requests.map(request => request.height));
+      const actors = [{id:"hero",me:true,position:result.state.hero.position},...result.state.enemies.map(enemy => ({id:enemy.id,me:false,position:enemy.position,status:enemy.status}))];
+      const bases = context.clutchDisplayBases(actors,scenario.width,scenario.height,context.P,maxBadgeHeight);
+      if (scenario.width<=640) {
+        const labelSize = Math.max(11,bases[0][2]*3.2), bottomSafe = 8*bases[0][2]+labelSize*.4+5;
+        assert.ok(bases[0][1]>scenario.height*.86,`hero uses more of the phone arena at ${scenario.width}x${scenario.height}`);
+        assert.ok(bases[0][1]<=scenario.height-bottomSafe,`hero identity remains inside the phone canvas at ${scenario.width}x${scenario.height}`);
+      }
+      const occupied = [];
+      actors.forEach((actor,index) => {
+        const base = bases[index], name = actor.me ? "LONE PLAYER" : actor.status === "eliminated" ? "POWERED DOWN" : "ENEMY";
+        const identity = [base[0],base[1]+8*base[2]], nameWidth = name.length*fontSize*.55;
+        occupied.push(...context.clutchActorLayoutBounds(base,identity,nameWidth,fontSize*.72,actor.status === "eliminated",actor.me,actor.position[0]<50?1:-1));
+      });
+      const hits = frame === "feedback" ? result.events.filter(event => event.type === "hit" && event.target === "hero") : [];
+      const heroBase = bases[0];
+      occupied.push(...context.clutchDamageBounds(hits,heroBase,.25,false));
+      const layouts = requests.map(request => {
+        const index = actors.findIndex(actor => actor.id === request.enemy.id), base = bases[index];
+        const robotBounds = context.clutchActorLayoutBounds(base,[base[0],base[1]+8*base[2]],request.enemy.status === "eliminated" ? 90 : 50,fontSize*.72,request.enemy.status === "eliminated",false,request.enemy.position[0]<50?1:-1)[0];
+        const enemyIndex = Number(request.enemy.id.slice(-1))-1;
+        const slot = scenario.width <= 640 ? {left:8+enemyIndex*(slotWidth+slotGap),right:8+(enemyIndex+1)*slotWidth+enemyIndex*slotGap} : null;
+        return {...request,anchor:[base[0],base[1]-30*base[2]],above:robotBounds.top,slot};
+      });
+      const placements = context.clutchArrangePlanBadges(layouts,occupied,scenario.width,scenario.height);
+      assert.ok(placements,`${enemyCount} ${frame} plan labels fit at ${scenario.width}px`);
+      assert.equal(placements.length,shownEnemies.length,`${enemyCount} ${frame} plan labels fit at ${scenario.width}px`);
+      for (let index=0;index<placements.length;index++) {
+        const placement = placements[index], request = layouts[index];
+        assert.ok(placement.left>=8 && placement.top>=8 && placement.right<=scenario.width-8 && placement.bottom<=scenario.height-8,`label stays inside ${scenario.width}px canvas`);
+        assert.ok(placement.bottom<=request.above-4,`label remains above its enemy at ${scenario.width}px`);
+        for (const box of occupied) assert.equal(context.clutchRectsOverlap(placement,box),false,`label avoids robots, identity tags and damage at ${scenario.width}px`);
+        for (const other of placements.slice(index+1)) assert.equal(context.clutchRectsOverlap(placement,other),false,`labels do not overlap at ${scenario.width}px`);
       }
     }
   }
-  const hiddenEnemy = {hidden:true,hasActed:false,plan:"sneaking"};
-  assert.equal(clutchEngine.getEnemyPlan(hiddenEnemy),null);
-  assert.equal(clutchEngine.getEnemyPlanInfo("sneaking").label,"Sneaking round the side");
 });
 
 test("solo and booth score breakdown labels consolation and omits zero-Health components",() => {

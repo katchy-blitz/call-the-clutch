@@ -4,44 +4,34 @@ sessionId: session-261225-191350-icv9
 
 # Requirements
 
-- Set the loss award to 25, labelled “Consolation points”. On a loss at zero Health, award and show no Health or Turns points; on a loss with Health remaining, retain those earned components. Totals must match the displayed components.
-- Keep plan labels readable and separated from each other, enemy name tags and defeated robots, including at round end.
-- Show the complete turn-feedback sentence, including practice feedback, at 1366×768 and phone widths.
-- Preserve combat rules, damage, timers, level difficulty, win scoring, booth voting and other modes. The specified loss scoring adjustment is the only balance change.
+- On phone-width screens, show every living enemy’s plan above its head during feedback and the next turn, fully inside the arena. Preserve hidden-plan `?` and the existing resolved-plan timing.
+- With three enemies, keep plan labels clear of one another, damage numbers, name tags and robots. Shorten the sneaking label if needed.
+- Reduce unused space at the bottom of the phone arena. Make display-only changes; do not alter rules, balance, scoring, timers or levels.
 
 # Technical Design
 
-- `clutch-engine.js`: update `CLUTCH_DIFFICULTY_CONFIG.scoring.loss` and `scoreRound()` so a zero-Health loss contributes zero Health and Turns points to both the breakdown and total. Wins and surviving-loss components stay unchanged. The shared function serves solo and server-scored booth rounds.
-- `index.html`: update `clutchScoreBreakdown()` for both solo and booth results. Rework `drawClutchArena()` and `drawPlanBadge()` to lay out all badges as a group in reserved space, with connectors as needed; account for projected robot and identity-label bounds, including fallen robots. Keep badge font size stable between active play and round-over screens and retain the resolved-plan timing and depth-sorted robots.
-- Adjust the `#top` and clutch animation layout for solo and booth feedback, including practice, so long text wraps fully without obscuring the arena or booth controls. Resize the canvas when its allocated space changes.
-- Preserve rooms, QR codes, vote timing, practice restoration and the existing guessing game; never inspect real match files.
+- In `index.html`, replace the all-or-nothing `clutchArrangePlanBadges()` placement used by `drawClutchArena()` with an adaptive layout that reserves space above each living enemy. Reflow projected robot positions and badge rows for narrow canvases when necessary, without changing engine state; keep labels readable, associated with their robots and within canvas bounds. Preserve the existing resolved-plan snapshots, hidden plans, depth ordering and practice behavior for both solo and booth.
+- Include actual projected bounds for active and fallen robots, identity tags and floating damage numbers in layout decisions. Give damage numbers a separate safe area when needed; keep shots and connectors aligned with display-only positions. Use the shorter “Sneaks round the side” on canvas if useful, without modifying engine rules or shared wording.
+- Adjust the Be the Clutch phone projection and canvas allocation to use vertical space better while preserving feedback, controls and booth QR visibility. Do not change the guessing-mode rendering.
 
 # Testing
 
-- Update `clutch-engine.test.js` and `index.test.js` with synthetic wins, surviving losses and zero-Health losses, checking component totals and labels.
-- Test two and three enemies, mixed active/defeated states, resolved and hidden plans, and round-over badges with non-overlapping layout bounds and consistent font sizes.
-- Check long solo, booth and practice feedback at 1366×768 and representative phone widths, including QR and controls. Use real browser viewport checks if available; otherwise report that limitation rather than treating CSS assertions as visual proof.
-- Run the full `npm test` suite, including the existing 42 tests, and `git diff --check`.
+- Extend `index.test.js` with synthetic engine-generated positions and animation frames for one to three enemies, including overlapping source positions, fallen robots, multiple damage numbers, hidden plans, practice and solo/booth phase transitions. Assert that every required label is drawn above its enemy, inside the canvas and clear of obstacles; test both feedback and the next turn.
+- Check representative phone widths and heights, long feedback and booth QR, plus desktop regression. Use browser viewport checks if available; report any limitation rather than treating geometry assertions as a visual review.
+- Keep existing test coverage, run the full `npm test` suite and `git diff --check`; do not read real match files.
 
 # Delivery Steps
 
-### ✓ Step 1: Adjust the loss score and breakdown
-Losses award the requested consolation points with accurate displayed totals.
+### ✓ Step 1: Make enemy plans reliably visible
+Every living enemy has a readable, correctly associated plan label throughout feedback and the next turn.
 
-- Update loss scoring in `clutch-engine.js`, preserving win scoring and surviving-loss Health and Turns points.
-- Label the loss component in `index.html` and omit zero components for solo and booth results.
-- Update synthetic score and display tests, including a zero-Health loss with turns remaining.
+- Update the shared `index.html` canvas layout to adapt robot and badge placement to available arena space instead of dropping the entire badge group.
+- Account for robots, name tags and floating damage numbers; retain hidden-plan and resolved-plan behavior without changing game state.
+- Add synthetic regression tests using real projected game positions and animation frames for solo and booth play.
 
-### ✓ Step 2: Separate enemy plan labels from arena content
-Enemy plans remain readable and distinct throughout play and round end.
+### ✓ Step 2: Fit the phone arena and verify displays
+The phone arena uses more of its available space while its labels, feedback and booth controls remain visible.
 
-- Rework grouped badge placement in `index.html` around robot, name-tag and fallen-robot bounds, retaining stable label sizing and plan-to-enemy association.
-- Preserve resolved-plan visibility and robot depth order across solo and booth phases.
-- Add layout regression tests for two or three enemies, defeated robots and round-over states.
-
-### ✓ Step 3: Fit turn feedback on desktop and phones
-Long move feedback is fully visible during solo and booth animations, including practice.
-
-- Adjust the animation header and arena allocation without hiding booth QR codes or controls.
-- Add feedback and responsive-layout regressions; check desktop and phone viewports in a browser if available.
-- Run the complete test suite and `git diff --check`, reporting any unavailable visual verification.
+- Adjust the phone-only Be the Clutch projection and layout; preserve desktop and guessing-mode rendering.
+- Test representative phone sizes, desktop, long feedback and QR controls; perform browser checks if available.
+- Run all existing and updated tests and `git diff --check`, reporting any visual-check limitation.
