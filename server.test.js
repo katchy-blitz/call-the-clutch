@@ -65,9 +65,12 @@ test("standalone game script parses and shared practice rounds remain available"
   assert.match(html,/id="start-classic-booth"/);
   assert.match(html,/id="start-clutch-booth"/);
   assert.match(html,/id="simulate-crowd"/);
-  for (const move of ["Peek","Hold","Sprint","Decoy","Plant","Defuse"]) assert.ok(html.includes(move),`missing ${move} move guidance`);
+  for (const move of ["Peek","Hold","Sprint","Decoy","Place your bomb","Switch off their bomb"]) assert.ok(html.includes(move),`missing ${move} move guidance`);
   for (const meter of ["Time left","Health","Noise"]) assert.ok(html.includes(meter),`missing ${meter} meter`);
-  assert.match(html,/Quiet moves hide your intent; loud moves can draw enemy fire/);
+  assert.match(html,/Repeating moves can draw enemy fire/);
+  assert.match(html,/Try any move\. Nothing is lost\./);
+  assert.match(html,/ctc-clutch-intro/);
+  assert.match(html,/practice:true/);
   assert.match(html,/Hold is selected automatically/);
   assert.match(html,/getGoal\(state\)/);
   assert.match(html,/Good choice/);
@@ -84,6 +87,8 @@ test("standalone game script parses and shared practice rounds remain available"
   assert.match(phoneHtml,/payload\.momentNumber/);
   assert.match(phoneHtml,/personalMoveStatus/);
   assert.match(phoneHtml,/Quick tour on the big screen/);
+  assert.match(phoneHtml,/src="\/clutch-engine\.js"/);
+  assert.match(phoneHtml,/data\.phase === "practice"/);
 });
 
 test("round generator writes only to an external output folder",() => {
@@ -272,6 +277,72 @@ test("clutch rooms isolate moment votes, resolve ties from the server seed, and 
   assert.equal(phoneNextMoment.body.lastVote.momentNumber,1);
   assert.equal(typeof phoneNextMoment.body.lastVote.played,"boolean");
   assert.equal((await vote(first,"66666666-6666-4666-8666-666666666666",choices[0],1,1)).response.status,409);
+});
+
+test("clutch booth practice waits for the host, restores the round, and accepts a fresh scored vote",async t => {
+  let time = 24000;
+  const base = await listen(t,{env:{NODE_ENV:"test"},practiceRounds:PRACTICE_ROUNDS,now:()=>time,clutchAnimationMs:200,seedForRound:()=>24680,choosePracticeRound:()=>PRACTICE_ROUNDS[0]});
+  const room = await createRoom(base,"clutch",{tutorial:true,practice:true});
+  const headers = {"x-room-screen-token":room.screenToken};
+  const screenPath = `/api/rooms/${room.roomCode}/screen`, screen = () => jsonRequest(base,screenPath,{headers});
+  const phonePath = `/api/rooms/${room.roomCode}/phone?voterId=77777777-7777-4777-8777-777777777777`;
+  const initial = await screen();
+  assert.equal(initial.body.phase,"tutorial");
+  assert.equal(initial.body.deadline,0);
+  assert.equal(initial.body.secondsLeft,0);
+  assert.equal(initial.body.roundScore,null);
+
+  const tutorialStart = await jsonRequest(base,`/api/rooms/${room.roomCode}/tutorial`,{method:"POST",headers});
+  assert.equal(tutorialStart.response.status,200);
+  assert.equal(tutorialStart.body.phase,"practice");
+  assert.equal(tutorialStart.body.deadline,0);
+  assert.equal((await jsonRequest(base,phonePath)).body.phase,"practice");
+
+  const before = await screen(), originalState = before.body.state;
+  assert.equal(before.body.secondsLeft,0);
+  const choices = before.body.availableChoices;
+  const simulated = await jsonRequest(base,`/api/rooms/${room.roomCode}/simulate`,{method:"POST",headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify({count:1})});
+  assert.equal(simulated.response.status,201);
+  assert.equal(simulated.body.voteCount,1);
+  time += 120000;
+  assert.equal((await screen()).body.phase,"practice","practice does not time out");
+
+  const phoneStatus = await jsonRequest(base,phonePath);
+  assert.equal(phoneStatus.body.hasVoted,false);
+  assert.deepEqual(phoneStatus.body.availableChoices,choices);
+  for (const privateField of ["state","scene","round","events","selectedMove","rngState"]) assert.equal(Object.hasOwn(phoneStatus.body,privateField),false,privateField);
+  const unauthorized = await jsonRequest(base,`/api/rooms/${room.roomCode}/practice`,{method:"POST"});
+  assert.equal(unauthorized.response.status,401);
+
+  const voterId = "77777777-7777-4777-8777-777777777777";
+  const practiceVote = await jsonRequest(base,`/api/rooms/${room.roomCode}/votes`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({voterId,roundNumber:1,momentNumber:1,choice:choices[0]})});
+  assert.equal(practiceVote.response.status,201);
+  assert.equal((await jsonRequest(base,`/api/rooms/${room.roomCode}/votes`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({voterId,roundNumber:1,momentNumber:1,choice:choices[0]})})).response.status,409);
+
+  const played = await jsonRequest(base,`/api/rooms/${room.roomCode}/practice`,{method:"POST",headers});
+  assert.equal(played.response.status,200);
+  assert.equal(played.body.phase,"animation");
+  assert.ok(choices.includes(played.body.selectedMove));
+  assert.equal((await jsonRequest(base,phonePath)).body.phase,"animation");
+  assert.equal((await jsonRequest(base,`/api/rooms/${room.roomCode}/practice`,{method:"POST",headers})).response.status,409);
+
+  time += 200;
+  const scoredMoment = await screen();
+  assert.equal(scoredMoment.body.phase,"voting");
+  assert.equal(scoredMoment.body.roundNumber,1);
+  assert.equal(scoredMoment.body.momentNumber,1);
+  assert.equal(scoredMoment.body.secondsLeft,12);
+  assert.equal(scoredMoment.body.deadline,time+12000);
+  assert.equal(scoredMoment.body.voteCount,0);
+  assert.deepEqual(scoredMoment.body.state,originalState,"practice must restore the exact initial state");
+  assert.equal(scoredMoment.body.roundScore,null);
+  assert.equal(scoredMoment.body.runScore,0);
+
+  const afterPractice = await jsonRequest(base,phonePath);
+  assert.equal(afterPractice.body.hasVoted,false);
+  assert.equal(afterPractice.body.lastVote.practice,true);
+  const scoredVote = await jsonRequest(base,`/api/rooms/${room.roomCode}/votes`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({voterId,roundNumber:1,momentNumber:1,choice:choices[0]})});
+  assert.equal(scoredVote.response.status,201,"practice votes must not block the scored moment");
 });
 
 test("clutch simulation uses legal moves, empty moments default to Hold, and levels advance only after results",async t => {

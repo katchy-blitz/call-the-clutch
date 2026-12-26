@@ -126,3 +126,32 @@ The arena is larger on phone screens and the Sound control cannot cover a robot.
 
 - Reposition the Sound button and adjust the mobile arena viewport.
 - Run tests and check the mobile layout where browser tooling is available.
+
+### ✓ Step 14: Explain the game before level 1
+New players see a plain-language introduction before any game timer starts.
+
+- Add the one-time intro with a single Start button and a start-screen “How to play” link; accurately explain that winning requires finishing the bomb job and clearing the enemies.
+- Store completion per browser and only begin level 1 after Start.
+
+### ✓ Step 15: Add an untimed practice moment
+The first decision is safe to try and excluded from scoring.
+
+- Add level 1 moment 1 practice to solo and booth play, with “Try any move. Nothing is lost.”
+- Restore all engine state after the demonstration and start the scored first moment with a full deadline.
+
+### ✓ Step 16: Clarify bomb actions and move tradeoffs
+Move names and descriptions explain their numerical costs and gains consistently.
+
+- Rename Plant and Defuse in all screens, phone choices and feedback.
+- Derive numerical move descriptions from shared engine values.
+
+### ✓ Step 17: Shorten the tutorial tour
+The existing tour has two concise steps after the intro covers the basics.
+
+- Keep the meter and move guidance, reducing the tour to two steps.
+
+### ✓ Step 18: Verify onboarding and practice
+Automated checks cover solo and booth entry, safe practice, labels and descriptions.
+
+- Add synthetic intro, practice, timer, booth authorization and score regression coverage.
+- Run targeted and full tests plus `git diff --check`.

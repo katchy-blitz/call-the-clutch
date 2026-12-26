@@ -5,6 +5,7 @@ const {
   CLUTCH_DIFFICULTY_CONFIG,
   createRound,
   getLegalMoves,
+  getMoveInfo,
   getGoal,
   getSuggestedMove,
   describeMoveResult,
@@ -65,6 +66,19 @@ test("practice scenarios provide positions but never predetermined outcomes",() 
   assert.deepEqual(state.hero.position,[scenario.units[0][1],scenario.units[0][2]]);
 });
 
+test("shared move descriptions use the configured numeric costs, gains and objective labels",() => {
+  const config = CLUTCH_DIFFICULTY_CONFIG.moves;
+  assert.equal(getMoveInfo("plant").label,"Place your bomb");
+  assert.equal(getMoveInfo("defuse").label,"Switch off their bomb");
+  assert.match(getMoveInfo("peek").hint,new RegExp(`up to ${config.peek.time}s.*up to ${config.peek.noise} Noise.*1 enemy`));
+  assert.match(getMoveInfo("hold").hint,new RegExp(`up to ${config.hold.time}s.*${-config.hold.noise}.*${Math.round(config.hold.cover*100)} points.*${Math.round(config.hold.focus*100)} points`));
+  assert.match(getMoveInfo("sprint").hint,new RegExp(`up to ${config.sprint.time}s.*up to ${config.sprint.noise} Noise.*saves ${config.hold.time-config.sprint.time}s.*${config.sprint.distance} units`));
+  assert.match(getMoveInfo("decoy").hint,new RegExp(`up to ${config.decoy.time}s.*up to ${config.decoy.noise} Noise.*1 enemy`));
+  assert.match(getMoveInfo("plant").hint,new RegExp(`up to ${config.plant.time}s.*up to ${config.plant.noise} Noise`));
+  assert.match(getMoveInfo("defuse").hint,new RegExp(`up to ${config.defuse.time}s.*up to ${config.defuse.noise} Noise`));
+  assert.equal(getMoveInfo("unknown"),null);
+});
+
 test("legal actions include the objective only at the bomb and decoy only once",() => {
   const planted = createRound({level:1,seed:1,scenario:{planted:true,atBomb:true}});
   assert.deepEqual(getLegalMoves(planted),["defuse","peek","hold","sprint","decoy"]);
@@ -85,14 +99,14 @@ test("no active enemies removes combat moves and suggestions stay legal",() => {
   state.enemies.forEach(enemy => { enemy.status = "eliminated"; });
   assert.deepEqual(getLegalMoves(state),["defuse","hold","sprint"]);
   assert.equal(getSuggestedMove(state),"defuse");
-  assert.equal(getGoal(state),"The enemy bomb is ticking. Defuse it before 35 seconds run out.");
+  assert.equal(getGoal(state),"Their bomb is ticking. Switch off their bomb before 35 seconds run out.");
 
   state.atBomb = false;
   assert.deepEqual(getLegalMoves(state),["hold","sprint"]);
   assert.equal(getSuggestedMove(state),"sprint");
 
   const bombOutOfReach = createRound({level:1,seed:2,scenario:{planted:true,atBomb:false}});
-  assert.equal(getGoal(bombOutOfReach),"The enemy bomb is ticking. Reach it and defuse it before 35 seconds run out.");
+  assert.equal(getGoal(bombOutOfReach),"Their bomb is ticking. Reach it, then switch off their bomb before 35 seconds run out.");
   assert.equal(getSuggestedMove(bombOutOfReach),"decoy");
 });
 
@@ -122,7 +136,7 @@ test("suggestions are hidden when legal moves have tied expected scores",() => {
 
 test("goal and move feedback describe the current situation and resolved events",() => {
   const state = createRound({level:1,seed:1,scenario:{planted:false,atBomb:true}});
-  assert.equal(getGoal(state),"Knock out the enemy, then plant the bomb before 35 seconds run out.");
+  assert.equal(getGoal(state),"Knock out the enemy, then place your bomb before 35 seconds run out.");
   assert.equal(getSuggestedMove(state),"decoy");
   const result = resolveMove(state,"peek");
   const feedback = describeMoveResult(state,"peek",result);
@@ -140,8 +154,8 @@ test("move feedback ties health loss to enemy hits and the exposure that caused 
     ["hold","you were still in the open while holding position"],
     ["sprint","you were sprinting in the open"],
     ["decoy","the decoy noise drew enemy fire"],
-    ["plant","you were exposed while planting"],
-    ["defuse","you were exposed while defusing"]
+    ["plant","you were exposed while placing your bomb"],
+    ["defuse","you were exposed while switching off their bomb"]
   ];
   for (const [move,reason] of reasons) {
     assert.match(describeMoveResult(before,move,hitResult),new RegExp(`shot you for 40% because ${reason}`,"i"));

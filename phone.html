@@ -39,13 +39,18 @@
     <p id="status" aria-live="polite">Connecting to this room...</p>
     <p id="round" class="dim"></p>
   </main>
+  <script src="/clutch-engine.js"></script>
   <script>
     const roomCode = (new URLSearchParams(location.search).get("room") || "").toUpperCase();
     const roomLabel = document.getElementById("room"), status = document.getElementById("status"), roundLabel = document.getElementById("round");
     const title = document.getElementById("game-title"), prompt = document.getElementById("prompt"), calls = document.getElementById("calls");
     const classicCalls = calls.innerHTML;
     let buttons = Array.from(calls.querySelectorAll("button")), currentMode = "classic", currentRoundNumber = 0, currentMomentNumber = 0;
-    const moveNames = {peek:["Peek","Take a risky shot"],hold:["Hold","Stay quiet, spend time"],sprint:["Sprint","Move fast, make noise"],decoy:["Decoy","Draw one enemy away"],plant:["Plant","Set the bomb"],defuse:["Defuse","Switch off the bomb"]};
+    const clutchEngine = window.ClutchEngine;
+    const moveNames = Object.fromEntries(Object.keys(clutchEngine.CLUTCH_DIFFICULTY_CONFIG.moves).map(move => {
+      const info = clutchEngine.getMoveInfo(move);
+      return [move,[info.label,info.hint]];
+    }));
     const makeVoterId = () => typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `voter-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
     const voterId = (() => {
       try {
@@ -72,8 +77,8 @@
     function updateMode(data) {
       if (data.mode === "clutch") {
         currentMode = "clutch"; currentRoundNumber = data.roundNumber; currentMomentNumber = data.momentNumber;
-        title.textContent = "Be the Clutch"; prompt.textContent = data.phase === "tutorial" ? "Quick tour on the big screen" : "Choose the lone player's next move";
-        const legal = data.phase === "voting" ? data.availableChoices || [] : [];
+        title.textContent = "Be the Clutch"; prompt.textContent = data.phase === "tutorial" ? "Quick tour on the big screen" : data.phase === "practice" ? "Try any move. Nothing is lost." : "Choose the lone player's next move";
+        const legal = data.phase === "voting" || data.phase === "practice" ? data.availableChoices || [] : [];
         const signature = legal.join("|");
         if (calls.dataset.mode !== "clutch" || calls.dataset.choices !== signature) {
           calls.dataset.mode = "clutch"; calls.dataset.choices = signature;
@@ -105,10 +110,11 @@
         if (!response.ok) throw new Error("Room status unavailable");
         const data = await response.json();
         updateMode(data);
-        buttons.forEach(button => button.disabled = submitting || data.phase !== "voting" || data.hasVoted);
+        buttons.forEach(button => button.disabled = submitting || data.phase !== "voting" && data.phase !== "practice" || data.hasVoted);
         if (data.mode === "clutch") {
-          if (data.phase === "tutorial") status.textContent = "The big screen is showing a quick tour. Voting starts right after.";
-          else if (data.phase === "voting") status.textContent = data.hasVoted ? `Vote locked. ${personalMoveStatus({choice:data.choice,played:data.played})} ${data.secondsLeft}s left.` : data.lastVote ? `${personalMoveStatus(data.lastVote)} Vote on moment ${data.momentNumber}.` : `Voting closes in ${data.secondsLeft}s.`;
+          if (data.phase === "tutorial") status.textContent = "The big screen is showing a quick tour. Practice starts right after.";
+          else if (data.phase === "practice") status.textContent = data.hasVoted ? `Practice vote locked for ${moveNames[data.choice]?.[0] || data.choice}. Waiting for the host to play it.` : "Practice vote stays open until the host plays it. Nothing is lost.";
+          else if (data.phase === "voting") status.textContent = data.hasVoted ? `Vote locked. ${personalMoveStatus({choice:data.choice,played:data.played})} ${data.secondsLeft}s left.` : data.lastVote?.practice ? `Your practice vote was played. Voting is open for moment ${data.momentNumber}.` : data.lastVote ? `${personalMoveStatus(data.lastVote)} Vote on moment ${data.momentNumber}.` : `Voting closes in ${data.secondsLeft}s.`;
           else if (data.phase === "animation") status.textContent = data.hasVoted ? personalMoveStatus({choice:data.choice,played:data.played}) : "The crowd's move is resolving on the big screen.";
           else if (data.phase === "level-done") status.textContent = data.lastVote ? `Level complete. ${personalMoveStatus(data.lastVote)}` : "Level complete. Watch the screen for the next level.";
           else if (data.phase === "done") status.textContent = data.lastVote ? `The booth run is over. ${personalMoveStatus(data.lastVote)}` : "The booth run is complete.";

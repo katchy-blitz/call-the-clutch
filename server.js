@@ -59,6 +59,8 @@ function randomCode(rooms) {
   return code;
 }
 
+function clone(value) { return JSON.parse(JSON.stringify(value)); }
+
 function sameToken(actual,expected) {
   if (typeof actual !== "string") return false;
   const a = Buffer.from(actual), b = Buffer.from(expected);
@@ -108,28 +110,43 @@ function createBoothServer(options={}) {
 
   function startClutchLevel(room,level,time) {
     const state = createClutchState(level);
-    room.roundNumber = level; room.momentNumber = 1; room.phase = room.tutorialPending ? "tutorial" : "voting";
+    room.roundNumber = level; room.momentNumber = 1; room.phase = room.tutorialPending ? "tutorial" : room.practicePending ? "practice" : "voting";
     room.deadline = room.phase === "voting" ? time+state.decisionSeconds*1000 : 0;
     room.votes.clear();
-    room.clutch = {...room.clutch,state,events:[],selectedMove:null,voteCounts:{total:0,choices:{}},lastVotes:new Map(),roundScore:null};
+    room.clutch = {...room.clutch,state,events:[],selectedMove:null,voteCounts:{total:0,choices:{}},lastVotes:new Map(),roundScore:null,practiceBase:null,practiceActive:false,practiceRngState:room.practicePending ? state.rngState : null};
+  }
+
+  function chooseClutchMove(state,votes) {
+    const counts = clutchVoteCounts(votes);
+    if (!counts.total) return {state,move:"hold",counts};
+    const highest = Math.max(...Object.values(counts.choices));
+    const tied = Object.keys(counts.choices).filter(choice => counts.choices[choice] === highest).sort();
+    if (tied.length === 1) return {state,move:tied[0],counts};
+    const selected = CLUTCH_ENGINE.chooseSeeded(state,tied);
+    return {state:selected.state,move:selected.choice,counts};
   }
 
   function resolveClutchMoment(room,time) {
-    const state = room.clutch.state, legal = CLUTCH_ENGINE.getLegalMoves(state), counts = clutchVoteCounts(room.votes);
-    let selectedMove = "hold";
-    if (counts.total) {
-      const highest = Math.max(...Object.values(counts.choices));
-      const tied = Object.keys(counts.choices).filter(choice => counts.choices[choice] === highest).sort();
-      if (tied.length === 1) selectedMove = tied[0];
-      else {
-        const selected = CLUTCH_ENGINE.chooseSeeded(state,tied);
-        room.clutch.state = selected.state; selectedMove = selected.choice;
-      }
-    }
+    const state = room.clutch.state;
+    const selected = chooseClutchMove(state,room.votes);
+    let selectedMove = selected.move;
+    room.clutch.state = selected.state;
+    const legal = CLUTCH_ENGINE.getLegalMoves(room.clutch.state);
     if (!legal.includes(selectedMove)) selectedMove = "hold";
     const resolved = CLUTCH_ENGINE.resolveMove(room.clutch.state,selectedMove);
     room.clutch.state = resolved.state; room.clutch.events = resolved.events;
-    room.clutch.selectedMove = selectedMove; room.clutch.voteCounts = counts;
+    room.clutch.selectedMove = selectedMove; room.clutch.voteCounts = selected.counts; room.clutch.practiceActive = false;
+    room.phase = "animation"; room.deadline = time+clutchAnimationMs;
+  }
+
+  function resolveClutchPractice(room,time) {
+    const original = room.clutch.state, practiceState = clone(original);
+    if (room.clutch.practiceRngState !== null) practiceState.rngState = room.clutch.practiceRngState;
+    const selected = chooseClutchMove(practiceState,room.votes);
+    const resolved = CLUTCH_ENGINE.resolveMove(selected.state,selected.move);
+    room.clutch.practiceBase = clone(original); room.clutch.practiceActive = true;
+    room.clutch.state = resolved.state; room.clutch.events = resolved.events;
+    room.clutch.selectedMove = selected.move; room.clutch.voteCounts = selected.counts;
     room.phase = "animation"; room.deadline = time+clutchAnimationMs;
   }
 
@@ -140,8 +157,15 @@ function createBoothServer(options={}) {
       return;
     }
     if (room.phase !== "animation" || time < room.deadline) return;
-    room.clutch.lastVotes = new Map(Array.from(room.votes,([voterId,vote]) => [voterId,{...vote,played:vote.choice === room.clutch.selectedMove}]));
+    room.clutch.lastVotes = new Map(Array.from(room.votes,([voterId,vote]) => [voterId,{...vote,played:vote.choice === room.clutch.selectedMove,practice:room.clutch.practiceActive}]));
     room.votes.clear();
+    if (room.clutch.practiceActive) {
+      room.clutch.state = room.clutch.practiceBase; room.clutch.practiceBase = null; room.clutch.practiceActive = false; room.clutch.practiceRngState = null;
+      room.practicePending = false; room.momentNumber = 1; room.phase = "voting";
+      room.deadline = time+room.clutch.state.decisionSeconds*1000;
+      room.clutch.events = []; room.clutch.selectedMove = null; room.clutch.voteCounts = {total:0,choices:{}};
+      return;
+    }
     if (room.clutch.state.complete) {
       room.clutch.streak = room.clutch.state.won ? room.clutch.streak+1 : 0;
       room.clutch.roundScore = CLUTCH_ENGINE.scoreRound(room.clutch.state,room.clutch.streak);
@@ -167,7 +191,7 @@ function createBoothServer(options={}) {
     if (room.gameType === "clutch") {
       advanceClutchRoom(room,time);
       const state = {...room.clutch.state}; delete state.rngState;
-      const counts = room.phase === "voting" || room.phase === "animation" ? clutchVoteCounts(room.votes) : room.clutch.voteCounts;
+      const counts = room.phase === "voting" || room.phase === "practice" || room.phase === "animation" ? clutchVoteCounts(room.votes) : room.clutch.voteCounts;
       return {
         roomCode:room.code,
         gameType:"clutch",
@@ -179,7 +203,7 @@ function createBoothServer(options={}) {
         secondsLeft:room.phase === "voting" || room.phase === "animation" ? Math.max(0,Math.ceil((room.deadline-time)/1000)) : 0,
         voteCount:counts.total,
         voteCounts:counts.choices,
-        availableChoices:room.phase === "voting" ? CLUTCH_ENGINE.getLegalMoves(room.clutch.state) : [],
+        availableChoices:room.phase === "voting" || room.phase === "practice" ? CLUTCH_ENGINE.getLegalMoves(room.clutch.state) : [],
         selectedMove:room.clutch.selectedMove,
         events:room.phase === "animation" ? room.clutch.events : [],
         state,
@@ -218,11 +242,11 @@ function createBoothServer(options={}) {
         momentNumber:room.momentNumber,
         deadline:room.deadline,
         secondsLeft:phase === "voting" ? Math.max(0,Math.ceil((room.deadline-time)/1000)) : 0,
-        availableChoices:phase === "voting" ? CLUTCH_ENGINE.getLegalMoves(room.clutch.state) : [],
+        availableChoices:phase === "voting" || phase === "practice" ? CLUTCH_ENGINE.getLegalMoves(room.clutch.state) : [],
         hasVoted:!!currentVote,
         choice:currentVote ? currentVote.choice : null,
         played:currentVote && phase === "animation" ? currentVote.choice === room.clutch.selectedMove : null,
-        lastVote:previousVote && previousVote.roundNumber === room.roundNumber ? {roundNumber:previousVote.roundNumber,momentNumber:previousVote.momentNumber,choice:previousVote.choice,played:previousVote.played} : null
+        lastVote:previousVote && previousVote.roundNumber === room.roundNumber ? {roundNumber:previousVote.roundNumber,momentNumber:previousVote.momentNumber,choice:previousVote.choice,played:previousVote.played,practice:previousVote.practice === true} : null
       };
     }
     const phase = roomPhase(room,time), vote = room.votes.get(voterId), resultReady = phase === "replay" || phase === "done";
@@ -270,13 +294,16 @@ function createBoothServer(options={}) {
       const gameType = body?.gameType ?? "classic";
       if (gameType !== "classic" && gameType !== "clutch") return sendJson(res,400,{error:"Invalid game type"});
       if (body?.tutorial !== undefined && typeof body.tutorial !== "boolean") return sendJson(res,400,{error:"Invalid tutorial option"});
+      if (body?.practice !== undefined && typeof body.practice !== "boolean") return sendJson(res,400,{error:"Invalid practice option"});
       const code = randomCode(rooms), screenToken = crypto.randomBytes(32).toString("base64url");
       const phoneUrl = new URL("/phone.html",getBaseUrl(req)); phoneUrl.searchParams.set("room",code);
       const room = {code,screenToken,gameType,roundNumber:1,round:gameType === "classic" ? chooseRound() : null,votes:new Map(),createdAt:time,deadline:time+voteMs,voteMs,splitMs,replayMs,phoneUrl:phoneUrl.toString(),qrCode:null};
       if (gameType === "clutch") {
         room.tutorialPending = body?.tutorial === true;
-        room.momentNumber = 1; room.phase = room.tutorialPending ? "tutorial" : "voting";
-        room.clutch = {state:createClutchState(1),events:[],selectedMove:null,voteCounts:{total:0,choices:{}},lastVotes:new Map(),streak:0,roundScore:null,runScore:0};
+        room.practicePending = body?.practice === true;
+        room.momentNumber = 1; room.phase = room.tutorialPending ? "tutorial" : room.practicePending ? "practice" : "voting";
+        const state = createClutchState(1);
+        room.clutch = {state,events:[],selectedMove:null,voteCounts:{total:0,choices:{}},lastVotes:new Map(),streak:0,roundScore:null,runScore:0,practiceBase:null,practiceActive:false,practiceRngState:room.practicePending ? state.rngState : null};
         room.deadline = room.phase === "voting" ? time+room.clutch.state.decisionSeconds*1000 : 0;
       }
       rooms.set(code,room);
@@ -318,12 +345,23 @@ function createBoothServer(options={}) {
       if (!sameToken(req.headers["x-room-screen-token"],room.screenToken)) return sendJson(res,401,{error:"Screen access required"});
       if (room.gameType !== "clutch") return sendJson(res,409,{error:"Tutorial is not active"});
       if (room.phase !== "tutorial") {
-        if (room.tutorialCompleted && room.phase === "voting") return sendJson(res,200,{accepted:true,phase:room.phase,deadline:room.deadline});
+        if (room.tutorialCompleted && (room.phase === "practice" || room.phase === "voting")) return sendJson(res,200,{accepted:true,phase:room.phase,deadline:room.deadline});
         return sendJson(res,409,{error:"Tutorial is not active"});
       }
       const startedAt = now();
-      room.tutorialPending = false; room.tutorialCompleted = true; room.phase = "voting"; room.deadline = startedAt+room.clutch.state.decisionSeconds*1000;
+      room.tutorialPending = false; room.tutorialCompleted = true; room.phase = room.practicePending ? "practice" : "voting";
+      room.deadline = room.phase === "voting" ? startedAt+room.clutch.state.decisionSeconds*1000 : 0;
       return sendJson(res,200,{accepted:true,phase:room.phase,deadline:room.deadline});
+    }
+
+    const practiceRoute = url.pathname.match(/^\/api\/rooms\/([A-Z0-9]{6})\/practice$/i);
+    if (practiceRoute && req.method === "POST") {
+      const room = findRoom(practiceRoute[1]);
+      if (!room) return sendJson(res,404,{error:"Room not found"});
+      if (!sameToken(req.headers["x-room-screen-token"],room.screenToken)) return sendJson(res,401,{error:"Screen access required"});
+      if (room.gameType !== "clutch" || room.phase !== "practice" || !room.practicePending) return sendJson(res,409,{error:"Practice is not active"});
+      resolveClutchPractice(room,now());
+      return sendJson(res,200,{accepted:true,phase:room.phase,selectedMove:room.clutch.selectedMove});
     }
 
     const simulateRoute = url.pathname.match(/^\/api\/rooms\/([A-Z0-9]{6})\/simulate$/i);
@@ -336,14 +374,17 @@ function createBoothServer(options={}) {
       const simulationTime = now();
       if (room.gameType === "clutch") advanceClutchRoom(room,simulationTime);
       else if (roomPhase(room,simulationTime) !== "voting") return sendJson(res,410,{error:"Voting has ended"});
-      if (room.gameType === "clutch" && room.phase !== "voting") return sendJson(res,410,{error:"Voting has ended"});
+      if (room.gameType === "clutch" && room.phase !== "voting" && room.phase !== "practice") return sendJson(res,410,{error:"Voting has ended"});
       if (room.votes.size+body.count > 1000) return sendJson(res,409,{error:"Simulation limit reached"});
       for (let i=0;i<body.count;i++) {
         let voterId;
         do { voterId = `sim-${crypto.randomBytes(16).toString("hex")}`; } while (room.votes.has(voterId));
         if (room.gameType === "clutch") {
-          const seeded = CLUTCH_ENGINE.chooseSeeded(room.clutch.state,CLUTCH_ENGINE.getLegalMoves(room.clutch.state));
-          room.clutch.state = seeded.state;
+          const practice = room.phase === "practice", voteState = practice ? clone(room.clutch.state) : room.clutch.state;
+          if (practice && room.clutch.practiceRngState !== null) voteState.rngState = room.clutch.practiceRngState;
+          const seeded = CLUTCH_ENGINE.chooseSeeded(voteState,CLUTCH_ENGINE.getLegalMoves(room.clutch.state));
+          if (practice) room.clutch.practiceRngState = seeded.state.rngState;
+          else room.clutch.state = seeded.state;
           room.votes.set(voterId,{choice:seeded.choice,roundNumber:room.roundNumber,momentNumber:room.momentNumber,simulated:true});
         } else room.votes.set(voterId,{choice:crypto.randomInt(2),simulated:true});
       }
@@ -359,7 +400,7 @@ function createBoothServer(options={}) {
       const votingTime = now();
       if (room.gameType === "clutch") {
         advanceClutchRoom(room,votingTime);
-        if (room.phase !== "voting") return sendJson(res,410,{error:"Voting has ended"});
+        if (room.phase !== "voting" && room.phase !== "practice") return sendJson(res,410,{error:"Voting has ended"});
         if (!Number.isInteger(body.roundNumber) || !Number.isInteger(body.momentNumber) || body.roundNumber !== room.roundNumber || body.momentNumber !== room.momentNumber) return sendJson(res,409,{error:"Stale vote"});
         if (typeof body.choice !== "string" || !CLUTCH_ENGINE.getLegalMoves(room.clutch.state).includes(body.choice)) return sendJson(res,400,{error:"Invalid move"});
       } else {

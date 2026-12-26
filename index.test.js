@@ -37,6 +37,7 @@ function makeSoloTutorialHarness(step) {
     performance:{now:() => 100000},
     clutchEngine,
     clutchState:clutchEngine.createRound({level:1,seed:12345}),
+    clutchPracticeActive:false,
     clutchLevel:1,
     clutchConfig:clutchEngine.CLUTCH_DIFFICULTY_CONFIG,
     clutchDeadline:13000,
@@ -45,11 +46,12 @@ function makeSoloTutorialHarness(step) {
     clutchTutorialContext:"solo",
     clutchTutorialSteps:[],
     clutchFeedback:"",
-    clutchMoveInfo:{peek:{label:"Peek",hint:"Shoot"},hold:{label:"Hold",hint:"Wait"},sprint:{label:"Sprint",hint:"Move"},decoy:{label:"Decoy",hint:"Distract"},plant:{label:"Plant",hint:"Plant"},defuse:{label:"Defuse",hint:"Defuse"}},
+    clutchMoveInfo:Object.fromEntries(Object.keys(clutchEngine.CLUTCH_DIFFICULTY_CONFIG.moves).map(move => [move,clutchEngine.getMoveInfo(move)])),
     clutchMeta:() => "",
     clutchMeters:() => "",
     mode:"clutch-decision",
     top_:{innerHTML:""},bottom,
+    $:() => null,
     saveClutchTutorialSeen() {},
     chooseClutchMove(move) { selectedMove = move; }
   };
@@ -97,9 +99,90 @@ test("moment label never exceeds the level total",() => {
   assert.match(context.clutchMeta(),/Moment 3\/3/);
 });
 
+test("first clutch start waits for one intro Start and the home link can reopen it",() => {
+  const rules = {hidden:true,scrollTop:40,innerHTML:""}, startButton = {onclick:null}, values = new Map();
+  const context = {
+    clutchEngine,clutchConfig:clutchEngine.CLUTCH_DIFFICULTY_CONFIG,clutchIntroSeen:false,
+    launches:0,
+    localStorage:{getItem:key => values.get(key) || null,setItem:(key,value) => values.set(key,value)},
+    document:{body:{classList:{add(){}}}},
+    $:id => id === "rules" ? rules : id === "start-clutch-intro" ? startButton : null
+  };
+  vm.createContext(context);
+  vm.runInContext([
+    functionSlice("function showClutchIntro(","function startClutch()"),
+    functionSlice("function startClutch()","function launchClutch()"),
+    "function launchClutch(){ launches++; }"
+  ].join("\n"),context);
+
+  context.startClutch();
+  assert.equal(context.launches,0,"the level must not launch before Start");
+  assert.equal(rules.hidden,false);
+  assert.equal((rules.innerHTML.match(/id="start-clutch-intro"/g) || []).length,1);
+  for (const phrase of ["gold robot","last one left","clear every enemy","bomb job","Time","Health","Noise","zero Health","points","streak bonus"]) assert.ok(rules.innerHTML.toLowerCase().includes(phrase.toLowerCase()),`missing intro detail: ${phrase}`);
+  assert.match(html,/id="how-to-play"/);
+  assert.match(inlineScript,/showClutchIntro\(startClutch\)/);
+
+  startButton.onclick();
+  assert.equal(context.launches,1);
+  assert.equal(values.get("ctc-clutch-intro"),"done");
+  context.startClutch();
+  assert.equal(context.launches,2,"returning players should skip the one-time card");
+});
+
+test("first solo practice is untimed, disposable, and hands off a full scored timer",() => {
+  const initial = clutchEngine.createRound({level:1,seed:12345,scenario:{planted:false,atBomb:true}});
+  const baseline = JSON.parse(JSON.stringify(initial));
+  const context = {
+    clutchState:initial,clutchPracticeBase:JSON.parse(JSON.stringify(initial)),clutchPracticeActive:true,
+    clutchEngine,clutchConfig:clutchEngine.CLUTCH_DIFFICULTY_CONFIG,clutchLevel:1,clutchStreak:0,
+    clutchTutorialStep:-1,clutchDeadline:0,clutchPauseStarted:0,clutchAnimation:null,
+    clutchFeedback:"",clutchRunScore:0,clutchRoundScore:null,clutchMoveInfo:Object.fromEntries(Object.keys(clutchEngine.CLUTCH_DIFFICULTY_CONFIG.moves).map(move => [move,clutchEngine.getMoveInfo(move)])),
+    mode:"clutch-decision",secsLeft:0,calm:true,
+    performance:{now:() => 1000},document:{body:{classList:{remove(){}}}},
+    $:() => null,
+    top_:{innerHTML:""},bottom:{innerHTML:"",querySelectorAll:() => []},
+    renderClutchDecision(){ this.practiceMarkup = true; },renderClutchTutorial(){},renderClutchAnimation(){},
+    drawClutchArena(){},tone(){},finishClutchRound(){ throw new Error("practice must not score a round"); },
+    clutchMeta:() => "",clutchMeters:() => ""
+  };
+  vm.createContext(context);
+  vm.runInContext([
+    functionSlice("function beginClutchDecision()","function renderClutchDecision()"),
+    functionSlice("function renderClutchDecision()","function chooseClutchMove("),
+    functionSlice("function chooseClutchMove(","function renderClutchAnimation("),
+    functionSlice("function finishClutchAnimation()","function finishClutchRound()"),
+    functionSlice("function drawClutchFrame(","function drawClutchArena(")
+  ].join("\n"),context);
+
+  context.beginClutchDecision();
+  assert.equal(context.clutchDeadline,0);
+  context.drawClutchFrame(100000);
+  assert.equal(context.mode,"clutch-decision","the practice timer must never auto-select a move");
+  assert.equal(context.secsLeft,12);
+  assert.match(inlineScript,/Try any move\. Nothing is lost\./);
+
+  context.chooseClutchMove("peek");
+  assert.equal(context.mode,"clutch-animation");
+  assert.notDeepEqual(context.clutchState,baseline,"the preview should animate a resolved copy");
+  context.finishClutchAnimation();
+  assert.deepEqual(context.clutchState,baseline,"the scored moment starts with the exact original state");
+  assert.equal(context.clutchPracticeActive,false);
+  assert.equal(context.clutchDeadline,13000);
+  assert.equal(context.clutchRoundScore,null);
+  assert.equal(context.clutchRunScore,0);
+});
+
+test("the retained clutch tutorial contains exactly two steps",() => {
+  const start = inlineScript.indexOf("const clutchTutorialSteps = [");
+  const end = inlineScript.indexOf("function saveClutchTutorialSeen()",start);
+  const steps = inlineScript.slice(start,end);
+  assert.equal((steps.match(/\{selector:/g) || []).length,2);
+});
+
 for (const ending of [
   {name:"Skip",step:0,skip:true},
-  {name:"Got it",step:2,skip:false}
+  {name:"Got it",step:1,skip:false}
 ]) {
   test(`solo move can be clicked immediately after tutorial ${ending.name}`,async () => {
     const harness = makeSoloTutorialHarness(ending.step);

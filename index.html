@@ -94,6 +94,10 @@ button:disabled{opacity:.55;cursor:wait}
 .tutorial-actions button{font-size:.9rem;padding:8px 14px}
 details.mode-rules{color:var(--dim);text-align:left}
 details.mode-rules ul{margin:8px auto;padding-left:22px;max-width:60ch}
+.how-to-play{color:var(--cyan);font-weight:600}
+.clutch-intro{width:min(100%,640px);padding:16px 20px;background:rgba(7,10,26,.94);border:1px solid #2a3266;text-align:left}
+.clutch-intro h2{text-align:center;margin-bottom:12px}
+.clutch-intro ul{margin:8px 0 0;padding-left:22px;display:flex;flex-direction:column;gap:8px}
 @media(prefers-reduced-motion:reduce){#flash span{animation-duration:.01s;animation-fill-mode:none}}
 @media(max-width:640px){.booth-panel{gap:10px;padding:8px}.booth-panel img{width:96px}.booth-info{text-align:center}.booth-actions{justify-content:center}.booth-actions button{font-size:1rem;padding:10px 12px}}
 @media(max-width:520px){.clutch-panel{padding:8px}.clutch-meters{gap:6px}.clutch-meter{font-size:.75rem}.meter-track{height:7px}.move-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.move-choice{font-size:1rem;padding:9px 5px}}
@@ -161,10 +165,11 @@ const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 let deck = null, n, score, streak, board = [], scene = ROUNDS[0], mode = "home", t0 = 0, idle, W, H, fired, booth = null;
 const clutchEngine = window.ClutchEngine;
 const clutchConfig = clutchEngine && clutchEngine.CLUTCH_DIFFICULTY_CONFIG;
-let clutchState = null, clutchAnimation = null, clutchLevel = 1, clutchRunScore = 0, clutchStreak = 0, clutchRoundScore = null, clutchDeadline = 0, clutchPauseStarted = 0, clutchTutorialStep = -1, clutchTutorialContext = "solo", clutchTutorialSeen = false, clutchFeedback = "";
+let clutchState = null, clutchAnimation = null, clutchPracticeBase = null, clutchPracticeActive = false, clutchLevel = 1, clutchRunScore = 0, clutchStreak = 0, clutchRoundScore = null, clutchDeadline = 0, clutchPauseStarted = 0, clutchTutorialStep = -1, clutchTutorialContext = "solo", clutchTutorialSeen = false, clutchIntroSeen = false, clutchFeedback = "";
 let clutchStatsPromise = null;
 try { board = JSON.parse(localStorage.getItem("ctc-board")) || []; } catch (e) {}
 try { clutchTutorialSeen = localStorage.getItem("ctc-clutch-tutorial") === "done"; } catch (e) {}
+try { clutchIntroSeen = localStorage.getItem("ctc-clutch-intro") === "done"; } catch (e) {}
 
 /* sound */
 let ac, muted = false;
@@ -178,7 +183,7 @@ function tone(f, dur, type="sine", vol=.2, to=f, delay=0) {
 let secsLeft = 99;
 (function heart() {
   const hot = secsLeft <= 5, gap = hot ? 230 + Math.max(0, secsLeft) * 80 : 1100;
-  const timerActive = mode === "call" || mode === "clutch-decision" && !clutchPauseStarted;
+  const timerActive = mode === "call" || mode === "clutch-decision" && !clutchPauseStarted && !clutchPracticeActive;
   if (timerActive) { tone(62,.16,"sine",hot?.8:.45,40); tone(55,.18,"sine",hot?.55:.3,38,hot?.13:.22); }
   setTimeout(heart,timerActive ? gap : 200);
 })();
@@ -353,14 +358,15 @@ function draw(now) {
 function drawClutchFrame(now) {
   if (!clutchState) return;
   if (mode === "clutch-decision") {
-    secsLeft = clutchPauseStarted ? clutchState.decisionSeconds : Math.max(0,(clutchDeadline-now)/1000);
+    const practice = clutchPracticeActive && clutchState.moment === 0;
+    secsLeft = practice || clutchPauseStarted ? clutchState.decisionSeconds : Math.max(0,(clutchDeadline-now)/1000);
     const timer = $("clutch-decision-timer");
-    if (timer) {
+    if (timer && !practice) {
       timer.classList.toggle("hot",secsLeft <= 2);
       timer.querySelector("i").style.width = `${secsLeft/clutchState.decisionSeconds*100}%`;
       timer.querySelector("span").textContent = `${Math.ceil(secsLeft)}s`;
     }
-    if (!clutchPauseStarted && !secsLeft) chooseClutchMove("hold",true);
+    if (!practice && !clutchPauseStarted && !secsLeft) chooseClutchMove("hold",true);
   } else if (mode === "clutch-animation" && clutchAnimation && now-clutchAnimation.started >= clutchAnimation.duration*1000) {
     finishClutchAnimation();
   }
@@ -440,7 +446,7 @@ function drawBoothClutchFrame(now) {
 const shout = (text, color) => { flash.innerHTML = `<span style="color:var(--${color})">${text}</span>`; };
 const boardHtml = () => board.length ? "<ol>" + board.map((r,i) => `<li><span>${i+1}. ${String(r.name).replace(/[<>&]/g,"")}</span><span>${+r.score}</span></li>`).join("") + "</ol>" : "";
 function home() {
-  clearTimeout(idle); if (booth) clearTimeout(booth.pollTimer); booth = null; deck = null; clutchState = null; clutchAnimation = null; mode = "home"; scene = ROUNDS[0]; flash.innerHTML = "";
+  clearTimeout(idle); if (booth) clearTimeout(booth.pollTimer); booth = null; deck = null; clutchState = null; clutchAnimation = null; clutchPracticeBase = null; clutchPracticeActive = false; mode = "home"; scene = ROUNDS[0]; flash.innerHTML = "";
   document.body.classList.remove("clutch-layout","booth-clutch-layout","clutch-result-layout"); size();
   $("clutch-tutorial").hidden = true; $("clutch-tutorial").innerHTML = ""; clutchTutorialStep = -1; clutchPauseStarted = 0;
   document.querySelectorAll(".tutorial-focus").forEach(element => element.classList.remove("tutorial-focus"));
@@ -449,9 +455,10 @@ function home() {
   rules.innerHTML = `<div class="wrap"><h1>Call the <em>clutch</em></h1><p>One player left. A whole team against them. Can they pull it off?</p>
     <div class="mode-main"><button class="go" id="start-clutch">Be the Clutch<small>Take control of the lone player</small></button></div>
     <div class="mode-options"><button id="start-guess">Guess the Clutch</button>${location.protocol === "file:" ? "" : `<button id="booth-start">Booth vs You</button>`}</div>
+    <a class="how-to-play" id="how-to-play" href="#">How to play</a>
     <div class="cols"><div><h3>Be the Clutch · Rules</h3><ul>
       <li>Choose <b>Peek</b>, <b>Hold</b>, <b>Sprint</b>, or your once-per-round <b>Decoy</b>.</li>
-      <li>At the bomb, <b>Plant</b> or <b>Defuse</b> to finish the objective.</li>
+      <li>At the bomb, <b>Place your bomb</b> or <b>Switch off their bomb</b> to finish the objective.</li>
       <li>Watch <b>Time left</b>, <b>Health</b>, and <b>Noise</b> as each timed decision resolves.</li></ul></div>
     <div><h3>Hints</h3><ul>
       <li>Hold to quiet the arena and line up your next shot, but it burns time.</li>
@@ -463,6 +470,7 @@ function home() {
       <li>Correct calls, quick answers, and streaks earn points.</li></ul></details>${boardHtml()}</div>`;
   $("start-clutch").onclick = startClutch;
   $("start-guess").onclick = startGuess;
+  $("how-to-play").onclick = event => { event.preventDefault(); showClutchIntro(startClutch); };
   const boothStart = $("booth-start");
   if (boothStart) boothStart.onclick = showBoothOptions;
 }
@@ -480,14 +488,7 @@ function showBoothOptions() {
   $("start-clutch-booth").onclick = startClutchBooth;
   $("booth-back").onclick = home;
 }
-const clutchMoveInfo = {
-  peek:{label:"Peek",hint:"Shoot; noise invites fire."},
-  hold:{label:"Hold",hint:"Quiet down; spend time."},
-  sprint:{label:"Sprint",hint:"Save time; make noise."},
-  decoy:{label:"Decoy",hint:"Draw one enemy away."},
-  plant:{label:"Plant",hint:"Set the bomb."},
-  defuse:{label:"Defuse",hint:"Switch off the bomb."}
-};
+const clutchMoveInfo = Object.fromEntries(Object.keys(clutchConfig?.moves || {}).map(move => [move,clutchEngine.getMoveInfo(move)]));
 function clutchSeed() {
   const values = new Uint32Array(1);
   if (window.crypto && window.crypto.getRandomValues) { window.crypto.getRandomValues(values); return values[0]; }
@@ -502,11 +503,32 @@ function loadClutchStats() {
   }
   return clutchStatsPromise;
 }
+function showClutchIntro(onStart) {
+  const rules = $("rules"); rules.hidden = false; rules.scrollTop = 0;
+  rules.innerHTML = `<div class="wrap"><h1>Be the <em>Clutch</em></h1><section class="clutch-intro" role="dialog" aria-labelledby="clutch-intro-title">
+    <h2 id="clutch-intro-title">Your first round</h2>
+    <p>You are the gold robot, the last one left on your team.</p>
+    <p>To win the round, clear every enemy <b>and</b> finish the bomb job: place your bomb or switch off their bomb.</p>
+    <ul><li>Each turn, choose one move and watch <b>Time</b>, <b>Health</b> and <b>Noise</b>.</li>
+      <li>When Time reaches zero, the round ends. At zero Health, you lose.</li>
+      <li>More Noise makes enemies more likely to hit you and can reveal hidden enemies; low Noise keeps attention down.</li>
+      <li>Winning earns a round bonus. Remaining Health and Time add points, and consecutive wins earn a streak bonus.</li></ul>
+  </section><button class="go" id="start-clutch-intro">Start</button></div>`;
+  $("start-clutch-intro").onclick = () => {
+    clutchIntroSeen = true;
+    try { localStorage.setItem("ctc-clutch-intro","done"); } catch (e) {}
+    onStart();
+  };
+}
 function startClutch() {
   if (!clutchEngine || !clutchConfig) {
     $("rules").hidden = true; top_.innerHTML = "<h2>Be the Clutch unavailable</h2><p>The shared rules could not load.</p>";
     bottom.innerHTML = `<button class="go" id="clutch-back">Back</button>`; $("clutch-back").onclick = home; return;
   }
+  if (!clutchIntroSeen) { showClutchIntro(startClutch); return; }
+  launchClutch();
+}
+function launchClutch() {
   try { ac = ac || new AudioContext(); ac.resume(); } catch (e) {}
   document.body.classList.add("clutch-layout"); size();
   loadClutchStats();
@@ -517,13 +539,14 @@ function startClutch() {
 function startClutchRound() {
   const scenario = ROUNDS[Math.random()*ROUNDS.length|0];
   clutchState = clutchEngine.createRound({level:clutchLevel,seed:clutchSeed(),scenario});
+  clutchPracticeActive = clutchLevel === 1 && clutchState.moment === 0;
+  clutchPracticeBase = clutchPracticeActive ? JSON.parse(JSON.stringify(clutchState)) : null;
   clutchAnimation = null; clutchRoundScore = null; clutchFeedback = "";
   beginClutchDecision();
 }
 const clutchTutorialSteps = [
   {selector:".clutch-meters",text:"Time is what you have left. Health is how much you can take. Noise shows how loud you are."},
-  {selector:".move-grid",text:"Peek takes a risky shot. Hold stays quiet. Sprint moves fast. Decoy pulls one away. Plant or Defuse handles the bomb."},
-  {selector:".move-grid",text:"Quiet moves hide your intent; loud moves can draw enemy fire."}
+  {selector:".move-grid",text:"Peek takes a risky shot. Hold stays quiet but costs time. Sprint moves fast and makes noise. Decoy pulls one enemy away. Place your bomb or switch off their bomb to finish the job. Repeating moves can draw enemy fire."}
 ];
 function saveClutchTutorialSeen() {
   clutchTutorialSeen = true;
@@ -552,7 +575,7 @@ async function advanceClutchTutorial(skip) {
     return;
   }
   saveClutchTutorialSeen(); clutchTutorialStep = -1; renderClutchTutorial();
-  clutchPauseStarted = 0; clutchDeadline = performance.now()+clutchState.decisionSeconds*1000; secsLeft = clutchState.decisionSeconds;
+  clutchPauseStarted = 0; clutchDeadline = clutchPracticeActive && clutchState.moment === 0 ? 0 : performance.now()+clutchState.decisionSeconds*1000; secsLeft = clutchState.decisionSeconds;
   renderClutchDecision();
 }
 function clutchMeta() {
@@ -573,45 +596,58 @@ function clutchMeters(state=clutchState) {
 }
 function beginClutchDecision() {
   if (clutchState.complete) { finishClutchRound(); return; }
+  const practice = clutchPracticeActive && clutchState.moment === 0;
   document.body.classList.remove("clutch-result-layout");
   clutchAnimation = null; mode = "clutch-decision"; secsLeft = clutchState.decisionSeconds;
-  clutchDeadline = performance.now()+clutchState.decisionSeconds*1000; clutchPauseStarted = clutchTutorialStep >= 0 ? performance.now() : 0;
+  clutchDeadline = practice ? 0 : performance.now()+clutchState.decisionSeconds*1000; clutchPauseStarted = clutchTutorialStep >= 0 ? performance.now() : 0;
   renderClutchDecision();
   if (clutchTutorialStep >= 0) renderClutchTutorial();
 }
 function renderClutchDecision() {
   const state = clutchState, legal = clutchEngine.getLegalMoves(state);
+  const practice = clutchPracticeActive && state.moment === 0;
   const active = state.enemies.filter(enemy => enemy.status === "active").length;
   const objective = legal.find(move => move === "plant" || move === "defuse");
   const buttons = objective ? [objective,...legal.filter(move => move !== objective)] : legal;
   const suggested = clutchLevel <= 2 ? clutchEngine.getSuggestedMove(state) : null;
   const enemySummary = active ? `${active} ${active === 1 ? "enemy" : "enemies"} active` : "No enemies remain";
-  top_.innerHTML = `<p class="clutch-goal">${clutchEngine.getGoal(state)}</p>${clutchMeta()}<h2>Choose your move</h2><p>${enemySummary}</p>`;
+  top_.innerHTML = `<p class="clutch-goal">${practice ? "Try any move. Nothing is lost." : clutchEngine.getGoal(state)}</p>${clutchMeta()}<h2>${practice ? "Practice move" : "Choose your move"}</h2><p>${practice ? "This untimed turn is just for trying a move." : enemySummary}</p>`;
   bottom.innerHTML = `<div class="clutch-panel">${clutchMeters()}
-    <div class="timer clutch-clock" id="clutch-decision-timer"><div><i style="width:100%"></i></div><span>${state.decisionSeconds}s</span></div>
+    ${practice ? `<p class="clutch-note">UNTIMED PRACTICE</p>` : `<div class="timer clutch-clock" id="clutch-decision-timer"><div><i style="width:100%"></i></div><span>${state.decisionSeconds}s</span></div>`}
     <div class="move-grid">${buttons.map(move => {
       const info = clutchMoveInfo[move], isSuggested = move === suggested, isObjective = move === objective;
       return `<button class="move-choice${isSuggested ? " suggested" : ""}${isObjective ? " move-objective" : ""}" data-move="${move}" ${clutchTutorialStep >= 0 ? "disabled" : ""} aria-label="${info.label}: ${info.hint}">${info.label}${isSuggested ? `<span class="good-choice">Good choice</span>` : ""}<small>${info.hint}</small></button>`;
-    }).join("")}</div>${clutchFeedback ? `<p class="clutch-note" role="status">${clutchFeedback}</p>` : ""}<p class="clutch-note">No choice by zero? Hold is selected automatically.</p></div>`;
+    }).join("")}</div>${clutchFeedback ? `<p class="clutch-note" role="status">${clutchFeedback}</p>` : ""}${practice ? "" : `<p class="clutch-note">No choice by zero? Hold is selected automatically.</p>`}</div>`;
   bottom.querySelectorAll("[data-move]").forEach(button => button.onclick = () => chooseClutchMove(button.dataset.move));
 }
 function chooseClutchMove(move,timedOut=false) {
   if (mode !== "clutch-decision" || !clutchState) return;
   const legal = clutchEngine.getLegalMoves(clutchState);
   if (!legal.includes(move)) move = "hold";
-  const before = clutchState, result = clutchEngine.resolveMove(before,move);
-  clutchFeedback = clutchEngine.describeMoveResult(before,move,result);
+  const practice = clutchPracticeActive && clutchState.moment === 0;
+  const before = clutchState, result = clutchEngine.resolveMove(practice ? JSON.parse(JSON.stringify(before)) : before,move);
+  clutchFeedback = `${practice ? "Practice only: " : ""}${clutchEngine.describeMoveResult(before,move,result)}`;
   clutchState = result.state; clutchAnimation = {before,events:result.events,move,started:performance.now(),duration:calm?.04:1.05};
   mode = "clutch-animation"; t0 = clutchAnimation.started; secsLeft = 0;
   renderClutchAnimation(move,result.events);
   if (!timedOut) tone(move === "peek" ? 390 : move === "sprint" ? 170 : 260,.16,"triangle",.16,move === "peek" ? 720 : 120);
 }
 function renderClutchAnimation(move) {
+  if (clutchPracticeActive) {
+    top_.innerHTML = `<p class="clutch-goal">Practice only · Nothing is lost.</p><div class="meta clutch-meta"><span>Level ${clutchLevel}/5</span><span>Practice turn</span><span>Streak <b>${clutchStreak}</b></span></div><h2>${clutchMoveInfo[move].label}</h2><p role="status">${clutchFeedback}</p>`;
+    bottom.innerHTML = `<div class="clutch-panel">${clutchMeters()}<p class="clutch-note">This is a practice result. Your real meters and score will not change.</p></div>`;
+    return;
+  }
   top_.innerHTML = `<p class="clutch-goal">${clutchEngine.getGoal(clutchState)}</p>${clutchMeta()}<h2>${clutchMoveInfo[move].label}</h2><p role="status">${clutchFeedback}</p>`;
   bottom.innerHTML = `<div class="clutch-panel">${clutchMeters()}<p class="clutch-note">Resolving moment ${clutchState.moment} of ${clutchState.maxMoments}…</p></div>`;
 }
 function finishClutchAnimation() {
   clutchAnimation = null;
+  if (clutchPracticeActive) {
+    clutchState = clutchPracticeBase; clutchPracticeBase = null; clutchPracticeActive = false;
+    clutchFeedback = "Practice complete. Your Time, Health, Noise and score are unchanged.";
+    beginClutchDecision(); return;
+  }
   if (clutchState.complete) finishClutchRound();
   else beginClutchDecision();
 }
@@ -666,20 +702,23 @@ async function createBooth(gameType,buttonId) {
     try { ac = ac || new AudioContext(); ac.resume(); } catch (e) {}
     const showTutorial = gameType === "clutch" && !clutchTutorialSeen;
     const options = gameType === "clutch"
-      ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({gameType:"clutch",tutorial:showTutorial})}
+      ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({gameType:"clutch",tutorial:showTutorial,practice:true})}
       : {method:"POST"};
     const response = await fetch("/api/rooms",options);
     if (!response.ok) throw new Error("Room creation failed");
     const room = await response.json();
     document.body.classList.remove("clutch-result-layout"); document.body.classList.toggle("clutch-layout",gameType === "clutch"); document.body.classList.toggle("booth-clutch-layout",gameType === "clutch"); size();
-    booth = {gameType,roomCode:room.roomCode,screenToken:room.screenToken,phase:null,roundNumber:0,momentNumber:0,clutchState:null,clutchAnimation:null,clutchFeedback:"",tutorialSubmitting:false,tutorialRequested:showTutorial,pollTimer:null,polling:false,rendered:false};
+    booth = {gameType,roomCode:room.roomCode,screenToken:room.screenToken,phase:null,roundNumber:0,momentNumber:0,clutchState:null,clutchAnimation:null,clutchFeedback:"",tutorialSubmitting:false,practiceSubmitting:false,tutorialRequested:showTutorial,pollTimer:null,polling:false,rendered:false};
     if (showTutorial) { clutchTutorialContext = "booth"; clutchTutorialStep = 0; }
     $("rules").hidden = true; top_.innerHTML = "<h2>Opening booth</h2><p>Preparing this room's vote...</p>";
     bottom.innerHTML = ""; mode = gameType === "clutch" ? "booth-clutch-voting" : "booth-vote"; scene = ROUNDS[0]; pollBooth();
   } catch (error) { boothError("Start the booth server and try again."); }
 }
 function startBooth() { return createBooth("classic","start-classic-booth"); }
-function startClutchBooth() { return createBooth("clutch","start-clutch-booth"); }
+function startClutchBooth() {
+  const launch = () => createBooth("clutch","start-clutch-booth");
+  return clutchIntroSeen ? launch() : showClutchIntro(launch);
+}
 async function pollBooth() {
   const active = booth;
   if (!active || active.polling) return;
@@ -696,7 +735,7 @@ async function pollBooth() {
       if (data.phase === "animation" && previous !== "animation") {
         const before = active.clutchState || data.state;
         active.clutchAnimation = {before,events:data.events,move:data.selectedMove,started:performance.now(),duration:calm?.04:1.05};
-        active.clutchFeedback = clutchEngine.describeMoveResult(before,data.selectedMove,{state:data.state,events:data.events});
+        active.clutchFeedback = `${previous === "practice" ? "Practice only: " : ""}${clutchEngine.describeMoveResult(before,data.selectedMove,{state:data.state,events:data.events})}`;
       }
       if (data.phase === "voting" && newMoment) active.clutchAnimation = null;
       active.clutchState = data.state; active.momentNumber = data.momentNumber;
@@ -732,8 +771,10 @@ function boothClutchSituation(state) {
 function renderBoothClutch(data) {
   const state = data.state, activeEnemies = state.enemies.filter(enemy => enemy.status === "active").length;
   const meta = boothClutchMeta(data), counts = Object.entries(data.voteCounts || {}).map(([move,count]) => `${clutchMoveInfo[move]?.label || move} ${count}`).join(" · ");
-  const goal = `<p class="clutch-goal">${clutchEngine.getGoal(state)}</p>`;
-  if (data.phase === "tutorial") top_.innerHTML = `${goal}${meta}<h2>Quick tour</h2><p>Voting starts when you finish or skip the tour.</p>`;
+  const practice = data.phase === "practice";
+  const goal = `<p class="clutch-goal">${practice ? "Try any move. Nothing is lost." : clutchEngine.getGoal(state)}</p>`;
+  if (data.phase === "tutorial") top_.innerHTML = `${goal}${meta}<h2>Quick tour</h2><p>The untimed practice move starts after you finish or skip the tour.</p>`;
+  else if (practice) top_.innerHTML = `${goal}${meta}<h2>Untimed practice turn</h2><p>Vote on a move from your phone, then the host will play it once everyone is ready.</p>`;
   else if (data.phase === "voting") top_.innerHTML = `${goal}${meta}<h2>Choose the next move</h2><p>${activeEnemies ? `${activeEnemies} ${activeEnemies === 1 ? "enemy" : "enemies"} active` : "No enemies remain"} · The most-voted legal move plays.</p>${booth.clutchFeedback ? `<p role="status">${booth.clutchFeedback}</p>` : ""}`;
   else if (data.phase === "animation") top_.innerHTML = `${goal}${meta}<h2>${clutchMoveInfo[data.selectedMove]?.label || "Move resolved"}</h2><p role="status">${booth.clutchFeedback || "The crowd's choice is playing out."}</p>`;
   else if (data.phase === "level-done") top_.innerHTML = `${goal}${meta}<h2>${data.roundScore.won ? "Clutch secured" : "Round lost"}</h2><p>Health ${Math.round(state.health)} · Time ${Math.ceil(state.secondsLeft)}s · Level score ${data.roundScore.total} · Streak bonus ${data.roundScore.streakBonus}</p><p class="dim">Run total: ${data.runScore}</p><p class="dim" id="booth-clutch-stats">Loading professional stats…</p>`;
@@ -741,21 +782,22 @@ function renderBoothClutch(data) {
 
   const voting = data.phase === "voting", tutorial = data.phase === "tutorial", finished = data.phase === "level-done", complete = data.phase === "done";
   const progress = voting ? Math.max(0,Math.min(100,data.secondsLeft/data.durationSeconds*100)) : 0;
-  const note = tutorial ? "Use Next to explore each part, or skip the tour." : voting ? "Scan to choose a legal move before time runs out." : data.phase === "animation" ? "Move is resolving on the big screen." : finished ? "Level complete. Continue when you are ready." : "Booth run complete.";
+  const note = tutorial ? "Use Next to explore each part, or skip the tour." : practice ? "Try any move on a phone. Nothing is lost; the vote stays open until the host plays it." : voting ? "Scan to choose a legal move before time runs out." : data.phase === "animation" ? "Move is resolving on the big screen." : finished ? "Level complete. Continue when you are ready." : "Booth run complete.";
   const legalChoices = clutchEngine.getLegalMoves(state), objective = legalChoices.find(move => move === "plant" || move === "defuse");
   const screenChoices = objective ? [objective,...legalChoices.filter(move => move !== objective)] : legalChoices;
   const suggested = voting && data.roundNumber <= 2 ? clutchEngine.getSuggestedMove(state) : null;
-  const moveChoices = tutorial || voting ? `<p class="dim">${tutorial ? "Moves you can make" : "Legal moves"}</p><div class="move-grid">${screenChoices.map(move => {
+  const moveChoices = tutorial || voting || practice ? `<p class="dim">${tutorial ? "Moves you can make" : "Legal moves"}</p><div class="move-grid">${screenChoices.map(move => {
     const info = clutchMoveInfo[move], isObjective = move === objective, isSuggested = move === suggested;
     return `<button class="move-choice${isObjective ? " move-objective" : ""}${isSuggested ? " suggested" : ""}" disabled>${info.label}${isSuggested ? `<span class="good-choice">Good choice</span>` : ""}<small>${info.hint}</small></button>`;
   }).join("")}</div>` : "";
   bottom.innerHTML = `<div class="booth-panel"><img src="${data.qrCode}" alt="Scan to vote on moves in room ${data.roomCode}"><div class="booth-info">${clutchMeters(state)}
     <p class="dim">BE THE CLUTCH · ${tutorial ? "QUICK TOUR" : "MOVE VOTING"}</p><p class="booth-code">${data.roomCode}</p>
-    ${voting ? `<div class="timer" id="booth-timer"><div><i id="booth-progress" style="width:${progress}%"></i></div><span id="booth-seconds">${data.secondsLeft}s</span></div>` : `<p class="dim">${tutorial ? "TIMER PAUSED" : data.phase === "animation" ? "MOVE RESOLVING" : complete ? "RUN COMPLETE" : "LEVEL COMPLETE"}</p>`}
+    ${voting ? `<div class="timer" id="booth-timer"><div><i id="booth-progress" style="width:${progress}%"></i></div><span id="booth-seconds">${data.secondsLeft}s</span></div>` : `<p class="dim">${tutorial || practice ? "TIMER PAUSED" : data.phase === "animation" ? "MOVE RESOLVING" : complete ? "RUN COMPLETE" : "LEVEL COMPLETE"}</p>`}
     <p class="booth-count" id="booth-votes">${data.voteCount} vote${data.voteCount === 1 ? "" : "s"}${counts ? ` · ${counts}` : ""}</p><p class="dim" id="booth-message">${note}</p>${moveChoices}
-    <div class="booth-actions">${voting ? `<button id="simulate-crowd">Simulate crowd</button>` : ""}${finished ? `<button class="go" id="next-booth">Next level</button>` : ""}<button id="end-booth">End booth</button></div>
+    <div class="booth-actions">${voting || practice ? `<button id="simulate-crowd">Simulate crowd</button>` : ""}${practice ? `<button class="go" id="play-practice">Play practice move</button>` : ""}${finished ? `<button class="go" id="next-booth">Next level</button>` : ""}<button id="end-booth">End booth</button></div>
   </div></div>`;
   const simulate = $("simulate-crowd"); if (simulate) simulate.onclick = simulateCrowd;
+  const playPractice = $("play-practice"); if (playPractice) playPractice.onclick = finishBoothPractice;
   const next = $("next-booth"); if (next) next.onclick = nextBoothRound;
   $("end-booth").onclick = home;
   if (tutorial) renderClutchTutorial(); else if (clutchTutorialContext === "booth") { clutchTutorialStep = -1; renderClutchTutorial(); }
@@ -773,14 +815,29 @@ async function finishBoothTutorial() {
   } catch (error) {
     active.tutorialSubmitting = false;
     const card = $("clutch-tutorial").querySelector(".tutorial-card");
-    if (card) card.insertAdjacentHTML("beforeend","<p role=\"status\">Could not start voting yet. Try again or end this room.</p>");
+    if (card) card.insertAdjacentHTML("beforeend","<p role=\"status\">Could not start the practice turn yet. Try again or end this room.</p>");
     const retry = $("next-clutch-tutorial"); if (retry) retry.disabled = false;
+  }
+}
+async function finishBoothPractice() {
+  const active = booth, button = $("play-practice");
+  if (!active || active.phase !== "practice" || active.practiceSubmitting || !button) return;
+  active.practiceSubmitting = true; button.disabled = true;
+  try {
+    const response = await fetch(`/api/rooms/${active.roomCode}/practice`,{method:"POST",headers:{"x-room-screen-token":active.screenToken}});
+    if (!response.ok) throw new Error("Practice move could not play");
+    active.phase = "animation";
+    if (!active.polling) { clearTimeout(active.pollTimer); pollBooth(); }
+  } catch (error) {
+    active.practiceSubmitting = false;
+    const message = $("booth-message"); if (message) message.textContent = "Could not play the practice move. Try again.";
+    const retry = $("play-practice"); if (retry) retry.disabled = false;
   }
 }
 function updateBoothClutch(data) {
   const counts = Object.entries(data.voteCounts || {}).map(([move,count]) => `${clutchMoveInfo[move]?.label || move} ${count}`).join(" · ");
   const count = $("booth-votes"); if (count) count.textContent = `${data.voteCount} vote${data.voteCount === 1 ? "" : "s"}${counts ? ` · ${counts}` : ""}`;
-  const message = $("booth-message"); if (message) message.textContent = data.phase === "tutorial" ? "Use Next to explore each part, or skip the tour." : data.phase === "voting" ? "Scan to choose a legal move before time runs out." : "Move is resolving on the big screen.";
+  const message = $("booth-message"); if (message) message.textContent = data.phase === "tutorial" ? "Use Next to explore each part, or skip the tour." : data.phase === "practice" ? "Try any move on a phone. Nothing is lost; the vote stays open until the host plays it." : data.phase === "voting" ? "Scan to choose a legal move before time runs out." : "Move is resolving on the big screen.";
   const seconds = $("booth-seconds"); if (seconds) seconds.textContent = `${data.secondsLeft}s`;
   const progress = $("booth-progress"); if (progress) progress.style.width = `${Math.max(0,Math.min(100,data.secondsLeft/data.durationSeconds*100))}%`;
 }

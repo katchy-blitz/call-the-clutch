@@ -25,6 +25,7 @@
       plant:{time:3,noise:8,exposure:.18},
       defuse:{time:3,noise:8,exposure:.18}
     },
+    moveLabels:{peek:"Peek",hold:"Hold",sprint:"Sprint",decoy:"Decoy",plant:"Place your bomb",defuse:"Switch off their bomb"},
     levels:[
       {seconds:35,decisionSeconds:12,moments:3,enemies:1,hiddenEnemies:0,peekAccuracy:.56,noiseShotPenalty:.14,repeatedPeekPenalty:.22,enemyHitChance:.36,noiseAggro:.34,repeatedAggro:.12,enemyDamage:32,revealNoise:52},
       {seconds:34,decisionSeconds:12,moments:3,enemies:2,hiddenEnemies:0,peekAccuracy:.8,noiseShotPenalty:.1,repeatedPeekPenalty:.1,enemyHitChance:.4,noiseAggro:.35,repeatedAggro:.14,enemyDamage:34,revealNoise:50},
@@ -126,6 +127,22 @@
     return moves;
   }
 
+  function getMoveInfo(move) {
+    const config = CLUTCH_DIFFICULTY_CONFIG.moves[move];
+    if (!config) return null;
+    const noise = config.noise > 0 ? `adds up to ${config.noise} Noise` : `lowers Noise by up to ${-config.noise}`;
+    const cost = `Costs up to ${config.time}s and ${noise}`;
+    const hints = {
+      peek:`${cost}; may knock out 1 enemy.`,
+      hold:`${cost}; cuts enemy hit chance by ${Math.round(config.cover*100)} points and adds ${Math.round(config.focus*100)} points to your next shot.`,
+      sprint:`${cost}; saves ${CLUTCH_DIFFICULTY_CONFIG.moves.hold.time-config.time}s vs Hold, moves ${config.distance} units and cuts enemy hit chance by ${Math.round(config.evasion*100)} points.`,
+      decoy:`${cost}; distracts 1 enemy (once per round).`,
+      plant:`${cost}; completes the bomb job.`,
+      defuse:`${cost}; completes the bomb job.`
+    };
+    return {label:CLUTCH_DIFFICULTY_CONFIG.moveLabels[move],hint:hints[move]};
+  }
+
   function getGoal(state) {
     if (!state) return "Get ready for the round.";
     if (state.complete) return state.won ? "You won this round." : "Round over. Get ready for the next one.";
@@ -134,15 +151,17 @@
     const enemies = activeEnemies(state).length;
     const enemy = enemies === 1 ? "enemy" : `${enemies} enemies`;
     if (!state.objectiveComplete && state.planted) return state.atBomb
-      ? `The enemy bomb is ticking. Defuse it before ${time}.`
-      : `The enemy bomb is ticking. Reach it and defuse it before ${time}.`;
+      ? `Their bomb is ticking. Switch off their bomb before ${time}.`
+      : `Their bomb is ticking. Reach it, then switch off their bomb before ${time}.`;
     if (enemies && state.objectiveComplete) return `Knock out the remaining ${enemy} before ${time}.`;
     if (enemies && !state.planted) return state.atBomb
-      ? `Knock out the ${enemy}, then plant the bomb before ${time}.`
-      : `Knock out the ${enemy} and reach the bomb to plant it before ${time}.`;
+      ? `Knock out the ${enemy}, then place your bomb before ${time}.`
+      : `Knock out the ${enemy} and reach the bomb to place your bomb before ${time}.`;
     if (enemies) return `Knock out the remaining ${enemy} before ${time}.`;
-    if (!state.objectiveComplete && state.atBomb) return `${state.planted ? "Defuse" : "Plant"} the bomb before ${time}.`;
-    if (!state.objectiveComplete) return `Reach the bomb and ${state.planted ? "defuse" : "plant"} it before ${time}.`;
+    if (!state.objectiveComplete && state.atBomb) return `${state.planted ? "Switch off their bomb" : "Place your bomb"} before ${time}.`;
+    if (!state.objectiveComplete) return state.planted
+      ? `Reach the bomb and switch off their bomb before ${time}.`
+      : `Reach the bomb and place your bomb before ${time}.`;
     return `Hold your ground until ${time}.`;
   }
 
@@ -212,7 +231,7 @@
       message = events.some(event => event.type === "decoy") ? "Your decoy pulled one enemy away" : "You used your decoy";
       message += ", but its noise may draw fire";
     } else if (move === "plant" || move === "defuse") {
-      message = move === "plant" ? "You planted the bomb" : "You switched off the bomb";
+      message = move === "plant" ? "You placed your bomb" : "You switched off their bomb";
       message += ", but the action left you exposed";
     } else {
       message = "You made your move";
@@ -225,8 +244,8 @@
         hold:"you were still in the open while holding position",
         sprint:"you were sprinting in the open",
         decoy:"the decoy noise drew enemy fire",
-        plant:"you were exposed while planting",
-        defuse:"you were exposed while defusing"
+        plant:"you were exposed while placing your bomb",
+        defuse:"you were exposed while switching off their bomb"
       }[move] || "you were exposed to enemy fire";
       message += `; ${source} for ${percent}% because ${exposure}`;
     } else if (damage) message += `; you lost ${Math.round(damage/before.maxHealth*100)}% health during that move`;
@@ -347,5 +366,5 @@
     return {status:"available",cases:match.cases,wins:match.wins,percent:Math.round(match.wins*100/match.cases)};
   }
 
-  return Object.freeze({CLUTCH_DIFFICULTY_CONFIG,createRound,getLegalMoves,getGoal,getSuggestedMove,describeMoveResult,resolveMove,chooseSeeded,scoreRound,lookupSituationStats});
+  return Object.freeze({CLUTCH_DIFFICULTY_CONFIG,createRound,getLegalMoves,getMoveInfo,getGoal,getSuggestedMove,describeMoveResult,resolveMove,chooseSeeded,scoreRound,lookupSituationStats});
 });
