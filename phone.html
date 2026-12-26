@@ -72,7 +72,7 @@
     function updateMode(data) {
       if (data.mode === "clutch") {
         currentMode = "clutch"; currentRoundNumber = data.roundNumber; currentMomentNumber = data.momentNumber;
-        title.textContent = "Be the Clutch"; prompt.textContent = "Choose the lone player's next move";
+        title.textContent = "Be the Clutch"; prompt.textContent = data.phase === "tutorial" ? "Quick tour on the big screen" : "Choose the lone player's next move";
         const legal = data.phase === "voting" ? data.availableChoices || [] : [];
         const signature = legal.join("|");
         if (calls.dataset.mode !== "clutch" || calls.dataset.choices !== signature) {
@@ -107,7 +107,8 @@
         updateMode(data);
         buttons.forEach(button => button.disabled = submitting || data.phase !== "voting" || data.hasVoted);
         if (data.mode === "clutch") {
-          if (data.phase === "voting") status.textContent = data.hasVoted ? `Vote locked. ${personalMoveStatus({choice:data.choice,played:data.played})} ${data.secondsLeft}s left.` : data.lastVote ? `${personalMoveStatus(data.lastVote)} Vote on moment ${data.momentNumber}.` : `Voting closes in ${data.secondsLeft}s.`;
+          if (data.phase === "tutorial") status.textContent = "The big screen is showing a quick tour. Voting starts right after.";
+          else if (data.phase === "voting") status.textContent = data.hasVoted ? `Vote locked. ${personalMoveStatus({choice:data.choice,played:data.played})} ${data.secondsLeft}s left.` : data.lastVote ? `${personalMoveStatus(data.lastVote)} Vote on moment ${data.momentNumber}.` : `Voting closes in ${data.secondsLeft}s.`;
           else if (data.phase === "animation") status.textContent = data.hasVoted ? personalMoveStatus({choice:data.choice,played:data.played}) : "The crowd's move is resolving on the big screen.";
           else if (data.phase === "level-done") status.textContent = data.lastVote ? `Level complete. ${personalMoveStatus(data.lastVote)}` : "Level complete. Watch the screen for the next level.";
           else if (data.phase === "done") status.textContent = data.lastVote ? `The booth run is over. ${personalMoveStatus(data.lastVote)}` : "The booth run is complete.";

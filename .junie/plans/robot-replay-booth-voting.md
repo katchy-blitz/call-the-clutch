@@ -76,3 +76,53 @@ Visitors can vote on moves from phones while the screen animates the selected mo
 
 - Extend `index.html` and `phone.html` for interactive rooms, QR access, moment status, simulated crowds and round results.
 - Exercise both booth variants and solo play, including reconnects, reduced motion, unavailable stats and Render practice-only behavior.
+
+### ✓ Step 6: Clarify Be the Clutch decisions
+Players get an immediate goal, meaningful choices, useful feedback and a skippable first-time tutorial.
+
+- Add level-based decision timing, legal choice cleanup and early-level move suggestions to the shared rules.
+- Explain the goal and resolved outcome in the solo and booth screens; pause first-time onboarding and synchronize booth timing.
+- Fix enemy wording and arena layout, then test solo and booth behavior.
+
+### ✓ Step 7: Resume play immediately after the tutorial
+Solo and booth players can make a move as soon as the tour is dismissed.
+
+- Re-enable solo move buttons and restart the full decision timer after Skip or Got it.
+- Start booth voting with a fresh full decision window after tour completion.
+- Add regression coverage proving a player can move immediately after the tour; run tests.
+
+### ✓ Step 8: Fit the booth host display
+The QR code, room code, timer and vote counts fit at 1366x768 and 1280x720.
+
+- Rework the booth host layout without obscuring essential controls or requiring scrolling at the requested sizes.
+- Run tests and check the layout at both viewport sizes where browser tooling is available.
+
+### ✓ Step 9: Fix level-end visibility and moment counts
+The complete score line remains visible and the moment counter never exceeds its total.
+
+- Resolve the arena overlap on the level-end screen.
+- Clamp displayed moment progress to the configured total and run tests.
+
+### ✓ Step 10: Make suggested moves evidence-based
+“Good choice” appears only when the engine supports that move as the best expected option.
+
+- Compare legal choices using synthetic engine outcomes and avoid suggestions when evidence is tied or uncertain.
+- Test suggestions, including situations where an enemy can shoot, and run tests.
+
+### ✓ Step 11: Explain health loss
+Move feedback identifies the actual source and reason for health lost.
+
+- Derive the explanation from resolved enemy-fire events and describe the player's exposure plainly.
+- Test damage and no-damage feedback; run tests.
+
+### ✓ Step 12: Rebalance win and loss scores
+Strong play still earns meaningful points in a loss, while wins remain rewarded.
+
+- Adjust scoring in the centralized engine configuration and validate representative win/loss outcomes synthetically.
+- Run tests.
+
+### ✓ Step 13: Improve the phone arena layout
+The arena is larger on phone screens and the Sound control cannot cover a robot.
+
+- Reposition the Sound button and adjust the mobile arena viewport.
+- Run tests and check the mobile layout where browser tooling is available.

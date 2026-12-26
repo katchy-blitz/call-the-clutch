@@ -5,6 +5,9 @@ const {
   CLUTCH_DIFFICULTY_CONFIG,
   createRound,
   getLegalMoves,
+  getGoal,
+  getSuggestedMove,
+  describeMoveResult,
   resolveMove,
   chooseSeeded,
   scoreRound,
@@ -30,7 +33,7 @@ function carefulRound(level,seed) {
 test("difficulty levels grow and tune the first and final level targets",t => {
   const levels = CLUTCH_DIFFICULTY_CONFIG.levels;
   assert.equal(levels.length,5);
-  assert.equal(CLUTCH_DIFFICULTY_CONFIG.decisionSeconds,6);
+  assert.deepEqual(levels.map(level => level.decisionSeconds),[12,12,9,7,7]);
   assert.ok(levels.every(level => level.moments >= 3 && level.moments <= 4));
   assert.ok(levels[4].enemies > levels[0].enemies);
   assert.ok(levels.every((level,index) => index === 0 || (level.seconds < levels[index-1].seconds && level.enemies >= levels[index-1].enemies)));
@@ -64,7 +67,7 @@ test("practice scenarios provide positions but never predetermined outcomes",() 
 
 test("legal actions include the objective only at the bomb and decoy only once",() => {
   const planted = createRound({level:1,seed:1,scenario:{planted:true,atBomb:true}});
-  assert.deepEqual(getLegalMoves(planted),["peek","hold","sprint","decoy","defuse"]);
+  assert.deepEqual(getLegalMoves(planted),["defuse","peek","hold","sprint","decoy"]);
   const unplanted = createRound({level:1,seed:2,scenario:{planted:false,atBomb:true}});
   assert.ok(getLegalMoves(unplanted).includes("plant"));
   assert.ok(!getLegalMoves(unplanted).includes("defuse"));
@@ -75,6 +78,76 @@ test("legal actions include the objective only at the bomb and decoy only once",
   const afterDecoy = resolveMove(planted,"decoy").state;
   assert.equal(afterDecoy.decoyAvailable,false);
   assert.ok(!getLegalMoves(afterDecoy).includes("decoy"));
+});
+
+test("no active enemies removes combat moves and suggestions stay legal",() => {
+  const state = createRound({level:1,seed:1,scenario:{planted:true,atBomb:true}});
+  state.enemies.forEach(enemy => { enemy.status = "eliminated"; });
+  assert.deepEqual(getLegalMoves(state),["defuse","hold","sprint"]);
+  assert.equal(getSuggestedMove(state),"defuse");
+  assert.equal(getGoal(state),"The enemy bomb is ticking. Defuse it before 35 seconds run out.");
+
+  state.atBomb = false;
+  assert.deepEqual(getLegalMoves(state),["hold","sprint"]);
+  assert.equal(getSuggestedMove(state),"sprint");
+
+  const bombOutOfReach = createRound({level:1,seed:2,scenario:{planted:true,atBomb:false}});
+  assert.equal(getGoal(bombOutOfReach),"The enemy bomb is ticking. Reach it and defuse it before 35 seconds run out.");
+  assert.equal(getSuggestedMove(bombOutOfReach),"decoy");
+});
+
+test("suggestions favor the best expected engine outcome over a low-health Hold heuristic",() => {
+  const state = createRound({level:1,seed:1,scenario:{planted:true,atBomb:true}});
+  state.objectiveComplete = true;
+  state.decoyAvailable = false;
+  state.health = 40;
+  state.focus = .6;
+  state.maxMoments = 1;
+  const before = JSON.parse(JSON.stringify(state));
+
+  assert.equal(getSuggestedMove(state),"peek");
+  assert.equal(getSuggestedMove({...state,rngState:state.rngState ^ 0xabcdef}),"peek");
+  assert.deepEqual(state,before);
+});
+
+test("suggestions are hidden when legal moves have tied expected scores",() => {
+  const state = createRound({level:1,seed:7,scenario:{planted:false,atBomb:false}});
+  state.enemies.forEach(enemy => { enemy.status = "eliminated"; });
+  state.objectiveComplete = true;
+  state.secondsLeft = 1;
+
+  assert.deepEqual(getLegalMoves(state),["hold","sprint"]);
+  assert.equal(getSuggestedMove(state),null);
+});
+
+test("goal and move feedback describe the current situation and resolved events",() => {
+  const state = createRound({level:1,seed:1,scenario:{planted:false,atBomb:true}});
+  assert.equal(getGoal(state),"Knock out the enemy, then plant the bomb before 35 seconds run out.");
+  assert.equal(getSuggestedMove(state),"decoy");
+  const result = resolveMove(state,"peek");
+  const feedback = describeMoveResult(state,"peek",result);
+  assert.match(feedback,/^You peeked/);
+  assert.equal((feedback.match(/\./g) || []).length,1);
+  assert.match(getGoal(result.state),/before .* seconds run out\./);
+});
+
+test("move feedback ties health loss to enemy hits and the exposure that caused it",() => {
+  const before = createRound({level:1,seed:1,scenario:{planted:false,atBomb:true}});
+  const after = {...before,health:60};
+  const hitResult = {state:after,events:[{type:"enemy-fire",enemyId:"enemy-1"},{type:"hit",target:"hero",enemyId:"enemy-1",health:60}]};
+  const reasons = [
+    ["peek","you were exposed while peeking"],
+    ["hold","you were still in the open while holding position"],
+    ["sprint","you were sprinting in the open"],
+    ["decoy","the decoy noise drew enemy fire"],
+    ["plant","you were exposed while planting"],
+    ["defuse","you were exposed while defusing"]
+  ];
+  for (const [move,reason] of reasons) {
+    assert.match(describeMoveResult(before,move,hitResult),new RegExp(`shot you for 40% because ${reason}`,"i"));
+  }
+  const missed = {state:before,events:[{type:"enemy-fire",enemyId:"enemy-1"},{type:"miss",target:"hero",enemyId:"enemy-1"}]};
+  assert.doesNotMatch(describeMoveResult(before,"peek",missed),/shot you for|lost \d+% health/);
 });
 
 test("same seed and move sequence produce identical states and animation events",() => {
@@ -132,6 +205,23 @@ test("decoy diverts one enemy and round scoring includes result, health, time an
   const lossScore = scoreRound({...finished,won:false},3);
   assert.equal(winScore.streakBonus,3*CLUTCH_DIFFICULTY_CONFIG.scoring.streak);
   assert.equal(lossScore.streakBonus,0);
+});
+
+test("a strong loss earns a fair share of the equivalent win score",() => {
+  const finished = {...carefulRound(1,21).state,health:80,secondsLeft:20};
+  const win = scoreRound({...finished,won:true},3);
+  const loss = scoreRound({...finished,won:false},3);
+
+  assert.equal(CLUTCH_DIFFICULTY_CONFIG.scoring.win,600);
+  assert.equal(CLUTCH_DIFFICULTY_CONFIG.scoring.loss,300);
+  assert.equal(win.health,480);
+  assert.equal(win.time,60);
+  assert.equal(win.streakBonus,240);
+  assert.equal(loss.health,480);
+  assert.equal(loss.time,60);
+  assert.equal(loss.streakBonus,0);
+  assert.equal(loss.total,840);
+  assert.ok(loss.total/win.total >= .6);
 });
 
 test("aggregate lookup matches the full situation and hides percentages below ten cases",() => {

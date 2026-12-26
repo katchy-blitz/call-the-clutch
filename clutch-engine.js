@@ -14,7 +14,6 @@
   };
 
   const CLUTCH_DIFFICULTY_CONFIG = freeze({
-    decisionSeconds:6,
     maxHealth:100,
     maxNoise:100,
     probabilities:{minPeekAccuracy:.05,maxPeekAccuracy:.95,maxEnemyHitChance:.92},
@@ -27,13 +26,14 @@
       defuse:{time:3,noise:8,exposure:.18}
     },
     levels:[
-      {seconds:35,moments:3,enemies:1,hiddenEnemies:0,peekAccuracy:.56,noiseShotPenalty:.14,repeatedPeekPenalty:.22,enemyHitChance:.36,noiseAggro:.34,repeatedAggro:.12,enemyDamage:32,revealNoise:52},
-      {seconds:34,moments:3,enemies:2,hiddenEnemies:0,peekAccuracy:.8,noiseShotPenalty:.1,repeatedPeekPenalty:.1,enemyHitChance:.4,noiseAggro:.35,repeatedAggro:.14,enemyDamage:34,revealNoise:50},
-      {seconds:31,moments:4,enemies:2,hiddenEnemies:0,peekAccuracy:.78,noiseShotPenalty:.12,repeatedPeekPenalty:.16,enemyHitChance:.42,noiseAggro:.37,repeatedAggro:.15,enemyDamage:35,revealNoise:48},
-      {seconds:28,moments:4,enemies:3,hiddenEnemies:1,peekAccuracy:.7,noiseShotPenalty:.12,repeatedPeekPenalty:.15,enemyHitChance:.4,noiseAggro:.3,repeatedAggro:.12,enemyDamage:24,revealNoise:46},
-      {seconds:26,moments:4,enemies:3,hiddenEnemies:2,peekAccuracy:.76,noiseShotPenalty:.2,repeatedPeekPenalty:.22,enemyHitChance:.5,noiseAggro:.42,repeatedAggro:.18,enemyDamage:24,revealNoise:44}
+      {seconds:35,decisionSeconds:12,moments:3,enemies:1,hiddenEnemies:0,peekAccuracy:.56,noiseShotPenalty:.14,repeatedPeekPenalty:.22,enemyHitChance:.36,noiseAggro:.34,repeatedAggro:.12,enemyDamage:32,revealNoise:52},
+      {seconds:34,decisionSeconds:12,moments:3,enemies:2,hiddenEnemies:0,peekAccuracy:.8,noiseShotPenalty:.1,repeatedPeekPenalty:.1,enemyHitChance:.4,noiseAggro:.35,repeatedAggro:.14,enemyDamage:34,revealNoise:50},
+      {seconds:31,decisionSeconds:9,moments:4,enemies:2,hiddenEnemies:0,peekAccuracy:.78,noiseShotPenalty:.12,repeatedPeekPenalty:.16,enemyHitChance:.42,noiseAggro:.37,repeatedAggro:.15,enemyDamage:35,revealNoise:48},
+      {seconds:28,decisionSeconds:7,moments:4,enemies:3,hiddenEnemies:1,peekAccuracy:.7,noiseShotPenalty:.12,repeatedPeekPenalty:.15,enemyHitChance:.4,noiseAggro:.3,repeatedAggro:.12,enemyDamage:24,revealNoise:46},
+      {seconds:26,decisionSeconds:7,moments:4,enemies:3,hiddenEnemies:2,peekAccuracy:.76,noiseShotPenalty:.2,repeatedPeekPenalty:.22,enemyHitChance:.5,noiseAggro:.42,repeatedAggro:.18,enemyDamage:24,revealNoise:44}
     ],
-    scoring:{win:1000,loss:0,health:10,time:5,streak:100}
+    scoring:{win:600,loss:300,health:6,time:3,streak:80},
+    recommendation:{samples:96,confidenceMultiplier:1.96,minimumMargin:4}
   });
 
   function hashSeed(seed) {
@@ -95,6 +95,7 @@
       side,
       moment:0,
       maxMoments:settings.moments,
+      decisionSeconds:settings.decisionSeconds,
       secondsLeft:settings.seconds,
       maxSeconds:settings.seconds,
       health:CLUTCH_DIFFICULTY_CONFIG.maxHealth,
@@ -118,10 +119,120 @@
 
   function getLegalMoves(state) {
     if (!state || state.complete) return [];
-    const moves = ["peek","hold","sprint"];
-    if (state.decoyAvailable && activeEnemies(state).length) moves.push("decoy");
-    if (state.atBomb && !state.objectiveComplete) moves.push(state.planted ? "defuse" : "plant");
+    const enemies = activeEnemies(state).length;
+    const moves = enemies ? ["peek","hold","sprint"] : ["hold","sprint"];
+    if (state.decoyAvailable && enemies) moves.push("decoy");
+    if (state.atBomb && !state.objectiveComplete) moves.unshift(state.planted ? "defuse" : "plant");
     return moves;
+  }
+
+  function getGoal(state) {
+    if (!state) return "Get ready for the round.";
+    if (state.complete) return state.won ? "You won this round." : "Round over. Get ready for the next one.";
+    const seconds = Math.max(1,Math.ceil(state.secondsLeft));
+    const time = `${seconds} ${seconds === 1 ? "second" : "seconds"} ${seconds === 1 ? "runs" : "run"} out`;
+    const enemies = activeEnemies(state).length;
+    const enemy = enemies === 1 ? "enemy" : `${enemies} enemies`;
+    if (!state.objectiveComplete && state.planted) return state.atBomb
+      ? `The enemy bomb is ticking. Defuse it before ${time}.`
+      : `The enemy bomb is ticking. Reach it and defuse it before ${time}.`;
+    if (enemies && state.objectiveComplete) return `Knock out the remaining ${enemy} before ${time}.`;
+    if (enemies && !state.planted) return state.atBomb
+      ? `Knock out the ${enemy}, then plant the bomb before ${time}.`
+      : `Knock out the ${enemy} and reach the bomb to plant it before ${time}.`;
+    if (enemies) return `Knock out the remaining ${enemy} before ${time}.`;
+    if (!state.objectiveComplete && state.atBomb) return `${state.planted ? "Defuse" : "Plant"} the bomb before ${time}.`;
+    if (!state.objectiveComplete) return `Reach the bomb and ${state.planted ? "defuse" : "plant"} it before ${time}.`;
+    return `Hold your ground until ${time}.`;
+  }
+
+  function getSuggestedMove(state) {
+    const legal = getLegalMoves(state);
+    if (!legal.length) return null;
+    if (legal.length === 1) return legal[0];
+    const config = CLUTCH_DIFFICULTY_CONFIG.recommendation;
+    const signature = JSON.stringify([
+      state.level,state.moment,state.maxMoments,state.secondsLeft,state.health,state.noise,
+      state.planted,state.atBomb,state.objectiveComplete,state.decoyAvailable,state.focus,
+      state.lastMove,state.repeatedMoveCount,state.hero.position,
+      state.enemies.map(enemy => [enemy.status,enemy.hidden])
+    ]);
+    const seed = hashSeed(signature);
+    const outcomes = legal.map(move => {
+      let total = 0, totalSquares = 0;
+      for (let sampleNumber=0;sampleNumber<config.samples;sampleNumber++) {
+        const sampled = clone(state);
+        sampled.rngState = hashSeed(`${seed}:${sampleNumber}`);
+        let next = resolveMove(sampled,move).state;
+        while (!next.complete) {
+          const continuation = getContinuationMove(next);
+          next = resolveMove(next,continuation).state;
+        }
+        const score = scoreRound(next).total;
+        total += score;
+        totalSquares += score*score;
+      }
+      const mean = total/config.samples;
+      return {move,mean,variance:Math.max(0,totalSquares/config.samples-mean*mean)};
+    }).sort((a,b) => b.mean-a.mean);
+    const [best,runnerUp] = outcomes;
+    const confidenceMargin = config.confidenceMultiplier*Math.sqrt((best.variance+runnerUp.variance)/config.samples);
+    return best.mean-runnerUp.mean > Math.max(config.minimumMargin,confidenceMargin) ? best.move : null;
+  }
+
+  function getContinuationMove(state) {
+    const legal = getLegalMoves(state), enemies = activeEnemies(state).length;
+    if (enemies >= 3 && legal.includes("decoy")) return "decoy";
+    if (enemies && legal.includes("peek")) return "peek";
+    const objective = legal.find(move => move === "plant" || move === "defuse");
+    if (objective) return objective;
+    if (!state.atBomb && !state.objectiveComplete && legal.includes("sprint")) return "sprint";
+    if (legal.includes("hold")) return "hold";
+    return legal[0];
+  }
+
+  function describeMoveResult(before,move,result) {
+    const after = result.state, events = result.events || [];
+    const secondsUsed = Math.max(0,before.secondsLeft-after.secondsLeft);
+    const noiseChange = after.noise-before.noise;
+    const damage = Math.max(0,before.health-after.health);
+    const hits = events.filter(event => event.type === "hit" && event.target === "hero");
+    let message;
+    if (move === "peek") {
+      const shot = events.find(event => event.type === "shot");
+      message = shot && shot.hit ? "You peeked and knocked out an enemy" : "You peeked but missed";
+      message += "; the noise made enemies more likely to hit you";
+    } else if (move === "hold") {
+      message = `You held your position and lowered noise by ${Math.max(0,-noiseChange)}`;
+      if (events.some(event => event.type === "hold")) message += ", giving you a steadier aim";
+    } else if (move === "sprint") {
+      message = events.some(event => event.type === "move-to-bomb") ? "You sprinted to the bomb" : "You sprinted to a safer spot";
+      message += `, using ${secondsUsed} seconds and making noise`;
+    } else if (move === "decoy") {
+      message = events.some(event => event.type === "decoy") ? "Your decoy pulled one enemy away" : "You used your decoy";
+      message += ", but its noise may draw fire";
+    } else if (move === "plant" || move === "defuse") {
+      message = move === "plant" ? "You planted the bomb" : "You switched off the bomb";
+      message += ", but the action left you exposed";
+    } else {
+      message = "You made your move";
+    }
+    if (damage && hits.length) {
+      const percent = Math.round(damage/before.maxHealth*100);
+      const source = hits.length === 1 ? "an enemy shot you" : `${hits.length} enemies shot you`;
+      const exposure = {
+        peek:"you were exposed while peeking",
+        hold:"you were still in the open while holding position",
+        sprint:"you were sprinting in the open",
+        decoy:"the decoy noise drew enemy fire",
+        plant:"you were exposed while planting",
+        defuse:"you were exposed while defusing"
+      }[move] || "you were exposed to enemy fire";
+      message += `; ${source} for ${percent}% because ${exposure}`;
+    } else if (damage) message += `; you lost ${Math.round(damage/before.maxHealth*100)}% health during that move`;
+    else if (move !== "peek" && move !== "sprint" && move !== "decoy" && noiseChange > 0) message += ` and raised noise by ${noiseChange}`;
+    else if (move === "hold") message += ` and cost ${secondsUsed} seconds`;
+    return `${message}.`;
   }
 
   function resolveMove(state,move) {
@@ -236,5 +347,5 @@
     return {status:"available",cases:match.cases,wins:match.wins,percent:Math.round(match.wins*100/match.cases)};
   }
 
-  return Object.freeze({CLUTCH_DIFFICULTY_CONFIG,createRound,getLegalMoves,resolveMove,chooseSeeded,scoreRound,lookupSituationStats});
+  return Object.freeze({CLUTCH_DIFFICULTY_CONFIG,createRound,getLegalMoves,getGoal,getSuggestedMove,describeMoveResult,resolveMove,chooseSeeded,scoreRound,lookupSituationStats});
 });
