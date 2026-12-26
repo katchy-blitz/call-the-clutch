@@ -70,8 +70,20 @@ function makeSoloTutorialHarness(step) {
 test("clutch booth host uses a compact, non-scrolling desktop layout",() => {
   assert.match(html,/@media\(min-width:641px\)\{\s*body\.booth-clutch-layout #bottom\{max-height:44vh;overflow:hidden\}/);
   assert.match(html,/\.booth-panel img\{width:min\(17vh,128px\);flex:0 0 min\(17vh,128px\)\}/);
+  assert.match(html,/\.booth-info\{flex:1;min-width:0;text-align:left\}/);
   assert.match(inlineScript,/classList\.toggle\("booth-clutch-layout",gameType\s*===\s*"clutch"\)/);
   assert.match(inlineScript,/classList\.remove\("clutch-layout","booth-clutch-layout","clutch-result-layout"\)/);
+  for (const [width,height] of [[1366,768],[1280,720]]) {
+    const qrSide = Math.min(height*.17,128), panelLimit = height*.44;
+    assert.ok(qrSide <= 128 && qrSide < panelLimit,`QR fits the compact booth panel at ${width}x${height}`);
+  }
+});
+
+test("phone-width booth layout keeps its QR and information in a scroll-safe panel",() => {
+  assert.match(html,/@media\(max-width:640px\)\{\.booth-panel\{gap:10px;padding:8px\}\.booth-panel img\{width:96px\}/);
+  assert.match(html,/#bottom\{margin-top:auto;[^}]*max-height:52vh;overflow-y:auto/);
+  assert.match(html,/@media\(max-width:640px\)\{[\s\S]*?#bottom\{grid-column:1;grid-row:4;[^}]*max-height:36vh/);
+  assert.match(inlineScript,/<div class="booth-panel"><img src="\$\{data\.qrCode\}"[^>]*><div class="booth-info">/);
 });
 
 test("level-end results get enough header space to keep the score line visible",() => {
@@ -105,10 +117,67 @@ test("solo clutch shows exactly three concise counter buttons",() => {
 test("clutch canvas scales up robots and draws plan, shot, hit and reduced-motion effects",() => {
   assert.match(inlineScript,/size:2\.3/);
   assert.match(inlineScript,/function drawPlanBadge\(/);
+  assert.match(inlineScript,/fontSize = Math\.max\(15,Math\.min\(22/);
+  assert.match(inlineScript,/occupied\.every\(box =>/);
   assert.match(inlineScript,/getEnemyPlanInfo\(plan\)/);
+  assert.match(inlineScript,/P\(actor\.position\[0\],actor\.position\[1\],-8\)/);
   assert.match(inlineScript,/event\.damage/);
   assert.match(inlineScript,/totalHit >= 30/);
   assert.match(inlineScript,/!calm && animation/);
+});
+
+test("losses list only earned points and never label a loss as a win bonus",() => {
+  const context = {};
+  vm.createContext(context);
+  vm.runInContext(functionSlice("function clutchScoreBreakdown(","function clutchMeters("),context);
+  const loss = context.clutchScoreBreakdown({won:false,total:315,result:125,health:150,turns:40,streakBonus:0});
+  assert.match(loss,/Points earned: 315/);
+  assert.match(loss,/Round points 125/);
+  assert.doesNotMatch(loss,/Win bonus|Streak bonus|points 0/);
+  const win = context.clutchScoreBreakdown({won:true,total:490,result:250,health:200,turns:40,streakBonus:0});
+  assert.match(win,/Win bonus 250/);
+  assert.doesNotMatch(win,/Streak bonus 0/);
+});
+
+test("turn display keeps resolved plans with feedback, then clears both at the next vote",() => {
+  const context = {clutchEngine,calm:false,performance:{now:() => 1000}};
+  vm.createContext(context);
+  vm.runInContext(functionSlice("function clutchPlanSnapshot(","function draw(now)"),context);
+  vm.runInContext(functionSlice("function syncBoothClutchDisplay(","async function createBooth("),context);
+
+  const before = clutchEngine.createRound({level:5,seed:"display-hidden-plan"});
+  before.enemies[0].plan = "waiting";
+  assert.equal(clutchEngine.getEnemyPlan(before.enemies[0]),null);
+  const result = clutchEngine.resolveMove(before,"stand");
+  const active = {clutchState:before,clutchAnimation:null,clutchFeedback:"",clutchResolvedPlans:null};
+  const animation = {phase:"animation",state:result.state,events:result.events,selectedMove:"stand"};
+  context.syncBoothClutchDisplay(active,animation,"practice",false);
+  assert.equal(active.clutchResolvedPlans[before.enemies[0].id],"waiting");
+  assert.equal(context.clutchDisplayedPlan(result.state.enemies[0],result.events,active.clutchResolvedPlans),"waiting");
+  assert.match(active.clutchFeedback,/waiting in cover hit you for 15 Health/);
+
+  context.syncBoothClutchDisplay(active,{...animation,phase:"voting",events:[]},"animation",false);
+  assert.equal(active.clutchAnimation,null);
+  assert.equal(active.clutchResolvedPlans,null);
+  assert.equal(active.clutchFeedback,"");
+  assert.equal(context.clutchDisplayedPlan(result.state.enemies[0],[],active.clutchResolvedPlans),clutchEngine.getEnemyPlan(result.state.enemies[0]));
+});
+
+test("solo decision clears the previous result when the next turn begins",() => {
+  let rendered = false;
+  const context = {
+    clutchState:{complete:false,turn:1,decisionSeconds:10},clutchPracticeActive:false,
+    clutchResolvedPlans:{"enemy-1":"waiting"},clutchFeedback:"Previous turn feedback.",
+    clutchTutorialStep:-1,clutchPauseStarted:0,clutchDeadline:0,secsLeft:0,mode:"clutch-animation",
+    document:{body:{classList:{remove(){}}}},performance:{now:() => 1000},
+    renderClutchDecision(){ rendered = true; },renderClutchTutorial(){}
+  };
+  vm.createContext(context);
+  vm.runInContext(functionSlice("function beginClutchDecision()","function renderClutchDecision()"),context);
+  context.beginClutchDecision();
+  assert.equal(context.clutchResolvedPlans,null);
+  assert.equal(context.clutchFeedback,"");
+  assert.equal(rendered,true);
 });
 
 test("moment label never exceeds the level total",() => {

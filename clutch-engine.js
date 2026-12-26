@@ -175,14 +175,26 @@
     const events = result.events || [];
     const pastMove = {stand:"You stood and shot",flank:"You went round the side",duck:"You ducked and countered"}[move];
     const parts = [pastMove];
+    const countLabel = count => ({1:"one",2:"two",3:"three"})[count] || String(count);
+    const downs = new Map(), hits = new Map();
     for (const event of events) {
-      if (event.type === "enemy-down") {
-        const plan = getEnemyPlanInfo(event.plan);
-        parts.push(`the ${plan.short} enemy went down`);
-      } else if (event.type === "hit" && event.target === "hero") {
-        const plan = getEnemyPlanInfo(event.plan);
-        parts.push(`the enemy ${plan.label.toLowerCase()} hit you for ${event.damage} Health`);
+      if (event.type === "enemy-down") downs.set(event.plan,(downs.get(event.plan) || 0)+1);
+      if (event.type === "hit" && event.target === "hero") {
+        const key = `${event.plan}:${event.outcome}:${event.damage}`;
+        const group = hits.get(key) || {plan:event.plan,outcome:event.outcome,damage:event.damage,count:0};
+        group.count++;
+        hits.set(key,group);
       }
+    }
+    for (const [planName,count] of downs) {
+      const plan = getEnemyPlanInfo(planName);
+      parts.push(count === 1 ? `the ${plan.short} enemy went down` : `${countLabel(count)} ${plan.short} enemies went down`);
+    }
+    for (const group of hits.values()) {
+      const plan = getEnemyPlanInfo(group.plan), label = plan.label.toLowerCase();
+      parts.push(group.count === 1
+        ? `the enemy ${label} hit you for ${group.damage} Health`
+        : `${countLabel(group.count)} enemies ${label} hit you for ${group.damage} each`);
     }
     if (parts.length === 1) parts.push(`you have ${result.state.turnsLeft} turns left`);
     return `${parts.join("; ")}.`;

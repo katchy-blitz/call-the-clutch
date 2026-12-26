@@ -150,6 +150,19 @@ test("goal and move feedback explain the objective and actual cause of damage",(
   assert.match(describeMoveResult(killState,"stand",resolveMove(killState,"stand")),/charging enemy went down/);
 });
 
+test("turn feedback groups enemies with the same plan and result",() => {
+  const state = createRound({level:4,seed:"grouped-feedback"});
+  state.enemies[0].plan = "waiting";
+  state.enemies[1].plan = "waiting";
+  state.enemies[2].plan = "charging";
+  const result = resolveMove(state,"stand");
+  const feedback = describeMoveResult(state,"stand",result);
+
+  assert.match(feedback,/two enemies waiting in cover hit you for 15 each/);
+  assert.match(feedback,/charging enemy went down/);
+  assert.equal((feedback.match(/[.!?]/g) || []).length,1);
+});
+
 test("round ends on victory, zero Health or no turns and uses fair turn-based scoring",() => {
   const won = createRound({level:1,seed:8});
   won.enemies[0].plan = "charging";
