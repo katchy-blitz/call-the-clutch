@@ -20,11 +20,11 @@ The aim was a game built on that moment that a stranger understands in about ten
 
 You are the gold robot. One to three red enemy robots each show a plan above their head. You choose one of three moves each turn:
 
-| Your move | Beats | Is even against | Loses to |
-|---|---|---|---|
-| Stand and shoot | Charging at you | Waiting in cover | Sneaking round the side |
-| Go round the side | Waiting in cover | Sneaking round the side | Charging at you |
-| Duck and counter | Sneaking round the side | Charging at you | Waiting in cover |
+| Your move         | Beats                   | Is even against         | Loses to                |
+| ----------------- | ----------------------- | ----------------------- | ----------------------- |
+| Stand and shoot   | Charging at you         | Waiting in cover        | Sneaking round the side |
+| Go round the side | Waiting in cover        | Sneaking round the side | Charging at you         |
+| Duck and counter  | Sneaking round the side | Charging at you         | Waiting in cover        |
 
 A plan your move beats is knocked out. An even match costs you 15 Health. A losing match costs you 30. There are five levels. Later levels add more enemies, fewer turns, shorter decision timers and hidden plans.
 
