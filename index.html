@@ -909,6 +909,12 @@ function renderClutchResult() {
     else { clutchLevel++; startClutchRound(); }
   };
 }
+function clutchStatsMessage(enemies,result) {
+  if (enemies === 1) return "In 1v1 situations, one side always wins, so pros win about half.";
+  if (result.status === "available") return `Pros win this situation ${result.percent}% of the time (${result.cases} cases).`;
+  if (result.status === "rare") return "Pros win this situation: rare situation (fewer than 10 cases).";
+  return "Professional stats unavailable.";
+}
 async function updateClutchStats() {
   const state = clutchState, level = clutchLevel, element = $("clutch-pro-stats");
   if (!state || !element) return;
@@ -916,9 +922,7 @@ async function updateClutchStats() {
   const stats = await loadClutchStats();
   if (mode !== "clutch-result" || clutchState !== state || clutchLevel !== level) return;
   const result = clutchEngine.lookupSituationStats(stats,situation);
-  if (result.status === "available") element.textContent = `Pros win this situation ${result.percent}% of the time (${result.cases} cases).`;
-  else if (result.status === "rare") element.textContent = "Pros win this situation: rare situation (fewer than 10 cases).";
-  else element.textContent = "Professional stats unavailable.";
+  element.textContent = clutchStatsMessage(situation.enemies,result);
 }
 function boothStory(r) {
   const enemies = r.units.filter(unit => unit[0] !== r.hero).length;
@@ -1089,9 +1093,7 @@ async function updateBoothClutchStats(data) {
   if (booth !== active || !active || active.roundNumber !== level || (active.phase !== "level-done" && active.phase !== "done")) return;
   const element = $("booth-clutch-stats"); if (!element) return;
   const result = clutchEngine.lookupSituationStats(stats,boothClutchSituation(state));
-  if (result.status === "available") element.textContent = `Pros win this situation ${result.percent}% of the time (${result.cases} cases).`;
-  else if (result.status === "rare") element.textContent = "Pros win this situation: rare situation (fewer than 10 cases).";
-  else element.textContent = "Professional stats unavailable.";
+  element.textContent = clutchStatsMessage(state.enemies.length,result);
 }
 function renderBooth(data) {
   const r = data.round, e = r.units.filter(u => u[0] !== r.hero).length, votes = `${data.voteCount} vote${data.voteCount === 1 ? "" : "s"}`;

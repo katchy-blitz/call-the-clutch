@@ -1,4 +1,77 @@
 {
   "version": 1,
-  "situations": []
+  "situations": [
+    {
+      "enemies": 1,
+      "timeBucket": "0-14",
+      "cases": 5806,
+      "wins": 2903
+    },
+    {
+      "enemies": 1,
+      "timeBucket": "15-29",
+      "cases": 6812,
+      "wins": 3406
+    },
+    {
+      "enemies": 1,
+      "timeBucket": "30-59",
+      "cases": 4544,
+      "wins": 2272
+    },
+    {
+      "enemies": 1,
+      "timeBucket": "60+",
+      "cases": 624,
+      "wins": 312
+    },
+    {
+      "enemies": 2,
+      "timeBucket": "0-14",
+      "cases": 5259,
+      "wins": 823
+    },
+    {
+      "enemies": 2,
+      "timeBucket": "15-29",
+      "cases": 8988,
+      "wins": 1459
+    },
+    {
+      "enemies": 2,
+      "timeBucket": "30-59",
+      "cases": 6944,
+      "wins": 1152
+    },
+    {
+      "enemies": 2,
+      "timeBucket": "60+",
+      "cases": 1447,
+      "wins": 232
+    },
+    {
+      "enemies": 3,
+      "timeBucket": "0-14",
+      "cases": 4039,
+      "wins": 149
+    },
+    {
+      "enemies": 3,
+      "timeBucket": "15-29",
+      "cases": 8415,
+      "wins": 299
+    },
+    {
+      "enemies": 3,
+      "timeBucket": "30-59",
+      "cases": 8022,
+      "wins": 305
+    },
+    {
+      "enemies": 3,
+      "timeBucket": "60+",
+      "cases": 2477,
+      "wins": 101
+    }
+  ]
 }

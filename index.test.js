@@ -272,6 +272,47 @@ test("solo and booth score breakdown labels consolation and omits zero-Health co
   assert.doesNotMatch(win,/Streak bonus 0/);
 });
 
+test("solo and booth professional stats explain 1v1 and retain multi-enemy statistics",async () => {
+  const oneVOne = "In 1v1 situations, one side always wins, so pros win about half.";
+  const cases = [
+    {enemies:1,stats:null,expected:oneVOne},
+    {enemies:2,stats:{version:1,situations:[{enemies:2,timeBucket:"30-59",cases:20,wins:12}]},expected:"Pros win this situation 60% of the time (20 cases)."},
+    {enemies:3,stats:{version:1,situations:[{enemies:3,timeBucket:"30-59",cases:20,wins:7}]},expected:"Pros win this situation 35% of the time (20 cases)."},
+    {enemies:2,stats:{version:1,situations:[{enemies:2,timeBucket:"30-59",cases:5,wins:2}]},expected:"Pros win this situation: rare situation (fewer than 10 cases)."},
+    {enemies:3,stats:null,expected:"Professional stats unavailable."}
+  ];
+
+  for (const boothMode of [false,true]) {
+    for (const scenario of cases) {
+      const state = {enemies:Array.from({length:scenario.enemies},(_,index) => ({id:`enemy-${index+1}`})),maxTurns:4};
+      const element = {textContent:""};
+      const context = {
+        clutchEngine,
+        clutchState:state,
+        clutchLevel:1,
+        mode:"clutch-result",
+        loadClutchStats:async () => scenario.stats,
+        $:id => id === (boothMode ? "booth-clutch-stats" : "clutch-pro-stats") ? element : null
+      };
+      if (boothMode) {
+        const active = {roundNumber:1,phase:"level-done"};
+        context.booth = active;
+        vm.createContext(context);
+        vm.runInContext(functionSlice("function clutchStatsMessage(","async function updateClutchStats("),context);
+        vm.runInContext(functionSlice("function boothClutchSituation(","function renderBoothClutch("),context);
+        vm.runInContext(functionSlice("async function updateBoothClutchStats(","function renderBooth("),context);
+        await context.updateBoothClutchStats({state,roundNumber:1});
+      } else {
+        vm.createContext(context);
+        vm.runInContext(functionSlice("function clutchStatsMessage(","async function updateClutchStats("),context);
+        vm.runInContext(functionSlice("async function updateClutchStats(","function boothStory("),context);
+        await context.updateClutchStats();
+      }
+      assert.equal(element.textContent,scenario.expected,`${boothMode ? "booth" : "solo"}, ${scenario.enemies} enemies`);
+    }
+  }
+});
+
 test("turn display keeps resolved plans with feedback, then clears both at the next vote",() => {
   const context = {clutchEngine,calm:false,performance:{now:() => 1000}};
   vm.createContext(context);
