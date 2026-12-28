@@ -86,6 +86,14 @@ test("phone-width booth layout keeps its QR and information in a scroll-safe pan
   assert.match(inlineScript,/<div class="booth-panel"><img src="\$\{data\.qrCode\}"[^>]*><div class="booth-info">/);
 });
 
+test("final comparison wraps responsively in the result area above booth controls",() => {
+  assert.match(html,/\.clutch-comparison\{width:min\(100%,760px\)/);
+  assert.match(html,/\.clutch-comparison li\{display:grid;grid-template-columns:minmax\(5rem/);
+  assert.match(html,/@media\(max-width:640px\)\{[\s\S]*?\.clutch-comparison li\{grid-template-columns:minmax\(4\.5rem/);
+  assert.match(html,/#top\{padding-block:14px 0;max-height:34vh;overflow-y:auto/);
+  assert.match(html,/body\.clutch-layout #top\{grid-column:1;grid-row:1;max-height:28vh\}/);
+});
+
 test("turn feedback gets an unclipped wrapping header while booth QR and controls remain rendered",() => {
   assert.match(html,/body\.clutch-layout\.clutch-feedback-layout #top\{max-height:none;overflow:visible/);
   assert.match(html,/\.clutch-feedback-copy\{[^}]*white-space:normal;overflow-wrap:anywhere/);
@@ -290,18 +298,20 @@ test("solo and booth professional stats explain 1v1 and retain multi-enemy stati
         clutchEngine,
         clutchState:state,
         clutchLevel:1,
+        clutchConfig:{levels:[{},{},{},{},{}]},
+        clutchRunResults:{1:{played:0,wins:0},2:{played:0,wins:0},3:{played:0,wins:0}},
         mode:"clutch-result",
         loadClutchStats:async () => scenario.stats,
         $:id => id === (boothMode ? "booth-clutch-stats" : "clutch-pro-stats") ? element : null
       };
       if (boothMode) {
-        const active = {roundNumber:1,phase:"level-done"};
+        const active = {roundNumber:1,phase:"level-done",clutchState:state};
         context.booth = active;
         vm.createContext(context);
         vm.runInContext(functionSlice("function clutchStatsMessage(","async function updateClutchStats("),context);
         vm.runInContext(functionSlice("function boothClutchSituation(","function renderBoothClutch("),context);
         vm.runInContext(functionSlice("async function updateBoothClutchStats(","function renderBooth("),context);
-        await context.updateBoothClutchStats({state,roundNumber:1});
+        await context.updateBoothClutchStats({state,roundNumber:1,phase:"level-done"});
       } else {
         vm.createContext(context);
         vm.runInContext(functionSlice("function clutchStatsMessage(","async function updateClutchStats("),context);
@@ -311,6 +321,277 @@ test("solo and booth professional stats explain 1v1 and retain multi-enemy stati
       assert.equal(element.textContent,scenario.expected,`${boothMode ? "booth" : "solo"}, ${scenario.enemies} enemies`);
     }
   }
+});
+
+test("final comparison uses weighted multi-bucket rates and omits unplayed enemy counts",() => {
+  const context = {};
+  vm.createContext(context);
+  vm.runInContext(functionSlice("function clutchProfessionalRunStats(","function boothStory("),context);
+  const stats = {version:1,situations:[
+    {enemies:2,timeBucket:"0-14",cases:3,wins:2},
+    {enemies:2,timeBucket:"15-29",cases:97,wins:48},
+    {enemies:3,timeBucket:"30-59",cases:12,wins:5}
+  ]};
+  const weighted = context.clutchProfessionalRunStats(stats,2);
+  assert.equal(weighted.status,"available");
+  assert.equal(weighted.cases,100);
+  assert.equal(weighted.wins,50);
+  assert.equal(weighted.percent,50,"the percentage must use combined wins/cases, not an average of bucket rates");
+
+  const tally = {1:{played:1,wins:1},2:{played:2,wins:1},3:{played:0,wins:0}};
+  const solo = context.clutchComparisonMarkup("You vs the pros",tally,stats,"clutch-comparison");
+  assert.match(solo,/<h3>You vs the pros<\/h3>/);
+  assert.match(solo,/1 enemy/);
+  assert.match(solo,/You: 1 \/ 1 rounds won/);
+  assert.match(solo,/1v1 is always even for pros/);
+  assert.match(solo,/2 enemies/);
+  assert.match(solo,/You: 1 \/ 2 rounds won/);
+  assert.match(solo,/Pros win 50% \(100 cases\)/);
+  assert.doesNotMatch(solo,/3 enemies/);
+  assert.match(solo,/Different game, so this is just for fun\./);
+
+  const booth = context.clutchComparisonMarkup("The crowd vs the pros",tally,stats,"booth-clutch-comparison");
+  assert.match(booth,/<h3>The crowd vs the pros<\/h3>/);
+  assert.match(booth,/Different game, so this is just for fun\./);
+});
+
+test("final comparison reports missing, invalid and zero-case professional stats as unavailable",() => {
+  const context = {};
+  vm.createContext(context);
+  vm.runInContext(functionSlice("function clutchProfessionalRunStats(","function boothStory("),context);
+  const invalidCases = [
+    null,
+    {},
+    {version:1,situations:[]},
+    {version:1,situations:[{enemies:2,timeBucket:"0-14",cases:0,wins:0}]},
+    {version:1,situations:[{enemies:2,timeBucket:"0-14",cases:10,wins:11}]},
+    {version:1,situations:[{enemies:2,timeBucket:"0-14",cases:"10",wins:5}]}
+  ];
+  for (const stats of invalidCases) {
+    assert.equal(context.clutchProfessionalRunStats(stats,2).status,"unavailable");
+  }
+  const oneEnemy = context.clutchProfessionalRunStats(null,1);
+  assert.equal(oneEnemy.status,"even");
+  const panel = context.clutchComparisonMarkup("You vs the pros",{
+    1:{played:1,wins:0},2:{played:1,wins:0},3:{played:0,wins:0}
+  },null,"clutch-comparison");
+  assert.match(panel,/1v1 is always even for pros/);
+  assert.match(panel,/Professional stats unavailable\./);
+});
+
+test("comparison panels render only on the final solo and booth results",() => {
+  const context = {
+    clutchEngine,clutchConfig:{levels:[{},{},{},{},{}]},clutchLevel:4,
+    clutchState:clutchEngine.createRound({level:5,seed:"final-panel"}),clutchRoundScore:{total:100},clutchRunScore:100,
+    clutchRunResults:{1:{played:1,wins:1},2:{played:0,wins:0},3:{played:0,wins:0}},
+    setClutchResultLayout(){},clutchMeta:() => "",clutchScoreBreakdown:() => "",clutchMeters:() => "",
+    top_:{innerHTML:""},bottom:{innerHTML:""},$id:null,$:id => ({onclick:null}),
+    clutchComparisonMarkup:(title,tally,stats,id) => `<section id="${id}"><h3>${title}</h3></section>`
+  };
+  vm.createContext(context);
+  vm.runInContext(functionSlice("function renderClutchResult()","function clutchStatsMessage("),context);
+  context.renderClutchResult();
+  assert.doesNotMatch(context.top_.innerHTML,/clutch-comparison/);
+  context.clutchLevel = 5;
+  context.renderClutchResult();
+  assert.match(context.top_.innerHTML,/id="clutch-comparison"><h3>You vs the pros<\/h3>/);
+
+  const elements = {};
+  const booth = {
+    clutchEngine,booth:{clutchFeedback:""},clutchTutorialContext:"solo",
+    clutchMoveInfo:{},clutchMeters:() => "",clutchScoreBreakdown:() => "",boothClutchMeta:() => "",
+    setClutchFeedbackLayout(){},renderClutchTutorial(){},updateBoothClutchStats(){},simulateCrowd(){},finishBoothPractice(){},nextBoothRound(){},home(){},
+    clutchRunResults:{1:{played:0,wins:0},2:{played:1,wins:1},3:{played:0,wins:0}},
+    clutchComparisonMarkup:(title,tally,stats,id) => `<section id="${id}"><h3>${title}</h3></section>`,
+    top_:{innerHTML:""},bottom:{innerHTML:""},$:id => elements[id] || (elements[id]={onclick:null})
+  };
+  vm.createContext(booth);
+  vm.runInContext(functionSlice("function renderBoothClutch(data)","async function finishBoothTutorial("),booth);
+  const state = clutchEngine.createRound({level:5,seed:"booth-final-panel"});
+  const shared = {state,roomCode:"AB12CD",roundNumber:5,momentNumber:1,qrCode:"qr",voteCount:0,voteCounts:{},
+    runScore:123,roundScore:{won:true,total:123},gameType:"clutch"};
+  booth.renderBoothClutch({...shared,phase:"level-done"});
+  assert.doesNotMatch(booth.top_.innerHTML,/booth-clutch-comparison/);
+  booth.renderBoothClutch({...shared,phase:"done"});
+  assert.match(booth.top_.innerHTML,/id="booth-clutch-comparison"><h3>The crowd vs the pros<\/h3>/);
+  assert.match(booth.bottom.innerHTML,/src="qr"/);
+  assert.match(booth.bottom.innerHTML,/id="end-booth"/);
+});
+
+test("late professional-stat responses cannot update a new run, room or stale panel",async () => {
+  const deferred = () => {
+    let resolve;
+    const promise = new Promise(done => { resolve = done; });
+    return {promise,resolve};
+  };
+  const stats = {version:1,situations:[{enemies:2,timeBucket:"0-14",cases:20,wins:11}]};
+  const state = clutchEngine.createRound({level:5,seed:"stale-stats"});
+  state.enemies = [{id:"a"},{id:"b"}];
+  const soloWait = deferred(), soloStat = {textContent:"old"}, oldSoloPanel = {innerHTML:"old panel"};
+  let soloPanel = oldSoloPanel;
+  const solo = {
+    clutchEngine,clutchState:state,clutchLevel:5,clutchConfig:{levels:[{},{},{},{},{}]},mode:"clutch-result",
+    clutchRunResults:{1:{played:0,wins:0},2:{played:1,wins:1},3:{played:0,wins:0}},
+    loadClutchStats:() => soloWait.promise,
+    $:id => id === "clutch-pro-stats" ? soloStat : id === "clutch-comparison" ? soloPanel : null
+  };
+  vm.createContext(solo);
+  vm.runInContext(functionSlice("function clutchProfessionalRunStats(","function boothStory("),solo);
+  vm.runInContext(functionSlice("async function updateClutchStats()","function clutchProfessionalRunStats("),solo);
+  const soloRequest = solo.updateClutchStats();
+  soloPanel = {innerHTML:"replacement panel"};
+  soloWait.resolve(stats);
+  await soloRequest;
+  assert.equal(oldSoloPanel.innerHTML,"old panel");
+  assert.equal(soloStat.textContent,"old");
+
+  const newRunWait = deferred();
+  solo.loadClutchStats = () => newRunWait.promise;
+  const newRunRequest = solo.updateClutchStats();
+  solo.clutchState = clutchEngine.createRound({level:5,seed:"new-solo-run"});
+  solo.mode = "home";
+  newRunWait.resolve(stats);
+  await newRunRequest;
+  assert.equal(soloStat.textContent,"old","a response from the previous solo run must not update a new screen");
+
+  const boothWait = deferred(), boothStat = {textContent:"old"}, oldBoothPanel = {innerHTML:"old panel"};
+  let boothPanel = oldBoothPanel;
+  const active = {roundNumber:5,phase:"done",clutchState:state,clutchRunResults:{1:{played:0,wins:0},2:{played:1,wins:1},3:{played:0,wins:0}}};
+  const booth = {
+    clutchEngine,booth:active,loadClutchStats:() => boothWait.promise,
+    $:id => id === "booth-clutch-stats" ? boothStat : id === "booth-clutch-comparison" ? boothPanel : null
+  };
+  vm.createContext(booth);
+  vm.runInContext(functionSlice("function clutchProfessionalRunStats(","function boothStory("),booth);
+  vm.runInContext(functionSlice("async function updateBoothClutchStats(","function renderBooth("),booth);
+  const boothRequest = booth.updateBoothClutchStats({state,roundNumber:5,phase:"done"});
+  booth.booth = {...active};
+  boothWait.resolve(stats);
+  await boothRequest;
+  assert.equal(oldBoothPanel.innerHTML,"old panel");
+  assert.equal(boothStat.textContent,"old");
+
+  const panelWait = deferred();
+  booth.booth = active;
+  booth.loadClutchStats = () => panelWait.promise;
+  const panelRequest = booth.updateBoothClutchStats({state,roundNumber:5,phase:"done"});
+  boothPanel = {innerHTML:"replacement panel"};
+  panelWait.resolve(stats);
+  await panelRequest;
+  assert.equal(oldBoothPanel.innerHTML,"old panel","a response must not update a detached booth panel");
+  assert.equal(boothStat.textContent,"old");
+});
+
+test("solo run results count completed scored rounds once and exclude practice",() => {
+  const context = {
+    clutchPracticeActive:false,clutchState:null,clutchLevel:1,
+    clutchRunResults:null,clutchCountedLevels:new Set()
+  };
+  vm.createContext(context);
+  vm.runInContext(functionSlice("function newClutchRunResults()","const clutchTutorialSteps ="),context);
+  Object.assign(context,{
+    clutchEngine:{scoreRound:() => ({total:0})},clutchStreak:0,clutchRunScore:0,clutchAnimation:null,
+    setClutchFeedbackLayout(){},shout(){},renderClutchResult(){},updateClutchStats(){}
+  });
+  vm.runInContext(functionSlice("function finishClutchRound()","function renderClutchResult()"),context);
+  context.clutchRunResults = context.newClutchRunResults();
+  context.clutchState = {complete:true,won:true,enemies:[{}]};
+  context.finishClutchRound();
+  assert.equal(context.clutchRunResults[1].played,1);
+  context.finishClutchRound();
+  assert.equal(context.clutchRunResults[1].played,1,"a duplicate completion must not count twice");
+
+  context.clutchLevel = 2;
+  context.clutchState = {complete:true,won:false,enemies:[{},{}]};
+  context.finishClutchRound();
+  context.clutchLevel = 3;
+  context.clutchState = {complete:true,won:true,enemies:[{},{},{}]};
+  context.finishClutchRound();
+  context.clutchLevel = 4;
+  context.clutchState = {complete:true,won:true,enemies:[{}]};
+  context.clutchPracticeActive = true;
+  context.finishClutchRound();
+  assert.equal(context.clutchRunResults[1].played,1,"practice must not enter the scored tally");
+  context.clutchState = {complete:false,won:true,enemies:[{}]};
+  context.clutchPracticeActive = false;
+  assert.equal(context.recordSoloClutchResult(),false,"an unfinished round must not count");
+
+  assert.deepEqual(JSON.parse(JSON.stringify(context.clutchRunResults)),{
+    1:{played:1,wins:1},2:{played:1,wins:0},3:{played:1,wins:1}
+  });
+});
+
+test("solo launches and booth rooms each start with independent empty tallies",async () => {
+  const context = {
+    clutchRunResults:{1:{played:2,wins:1},2:{played:1,wins:0},3:{played:0,wins:0}},
+    clutchCountedLevels:new Set([1,2]),clutchLevel:4,clutchRunScore:900,clutchStreak:3,clutchFeedback:"old",
+    clutchTutorialSeen:true,document:{body:{classList:{add(){}}}},size(){},loadClutchStats(){},
+    $:id => id === "rules" ? {hidden:false} : null,startClutchRound(){},
+    fetch:async () => ({ok:true,json:async () => ({roomCode:"AB12CD",screenToken:"synthetic"})}),
+    booth:null,top_:{innerHTML:""},bottom:{innerHTML:""},mode:"home",scene:null,ROUNDS:[{}],
+    AudioContext:undefined,ac:null,showTutorial:false,clutchIntroSeen:true,
+    clutchTutorialContext:"solo",clutchTutorialStep:-1,boothTutorialSeen:false,
+    documentClassCalls:[],pollBooth(){},
+    document:{body:{classList:{add(){},remove(){},toggle(){}}}}
+  };
+  const startButton = {disabled:false};
+  context.$ = id => id === "rules" ? {hidden:false} : id === "start-clutch-booth" ? startButton : null;
+  vm.createContext(context);
+  vm.runInContext(functionSlice("function newClutchRunResults()","const clutchTutorialSteps ="),context);
+  vm.runInContext(functionSlice("function launchClutch()","function startClutchRound()")+"\nfunction startClutchRound() {}",context);
+  context.launchClutch();
+  assert.deepEqual(JSON.parse(JSON.stringify(context.clutchRunResults)),{
+    1:{played:0,wins:0},2:{played:0,wins:0},3:{played:0,wins:0}
+  });
+  assert.equal(context.clutchCountedLevels.size,0);
+
+  vm.runInContext(functionSlice("async function createBooth(","function startBooth()"),context);
+  await context.createBooth("clutch","start-clutch-booth");
+  const firstRoom = context.booth;
+  assert.deepEqual(JSON.parse(JSON.stringify(firstRoom.clutchRunResults)),{
+    1:{played:0,wins:0},2:{played:0,wins:0},3:{played:0,wins:0}
+  });
+  firstRoom.clutchRunResults[1].played = 1;
+  firstRoom.clutchRunResults[1].wins = 1;
+  await context.createBooth("clutch","start-clutch-booth");
+  assert.notEqual(context.booth,firstRoom);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.booth.clutchRunResults)),{
+    1:{played:0,wins:0},2:{played:0,wins:0},3:{played:0,wins:0}
+  });
+});
+
+test("booth polling records scored completion once and ignores practice",async () => {
+  let data;
+  const active = {
+    gameType:"clutch",phase:null,roundNumber:0,momentNumber:0,rendered:false,polling:false,
+    clutchRunResults:null,clutchCountedLevels:new Set()
+  };
+  const context = {
+    booth:active,clutchEngine,performance:{now:() => 1000},
+    fetch:async () => ({status:200,ok:true,json:async () => data}),
+    syncBoothClutchDisplay(){},renderBoothClutch(){},updateBoothClutch(){},
+    setTimeout(){return 1},clearTimeout(){},
+    mode:"booth-clutch-voting",scene:null
+  };
+  vm.createContext(context);
+  vm.runInContext(functionSlice("function newClutchRunResults()","const clutchTutorialSteps ="),context);
+  active.clutchRunResults = context.newClutchRunResults();
+  vm.runInContext(functionSlice("async function pollBooth()","function boothClutchMeta(data)"),context);
+
+  const state = count => ({enemies:Array.from({length:count},() => ({}))});
+  for (const result of [
+    {phase:"practice",roundNumber:1,state:state(1),roundScore:null},
+    {phase:"level-done",roundNumber:1,state:state(1),roundScore:{won:true}},
+    {phase:"level-done",roundNumber:1,state:state(1),roundScore:{won:true}},
+    {phase:"done",roundNumber:1,state:state(1),roundScore:{won:true}},
+    {phase:"level-done",roundNumber:2,state:state(2),roundScore:{won:false}}
+  ]) {
+    data = {gameType:"clutch",momentNumber:1,...result};
+    await context.pollBooth();
+  }
+  assert.deepEqual(JSON.parse(JSON.stringify(active.clutchRunResults)),{
+    1:{played:1,wins:1},2:{played:1,wins:0},3:{played:0,wins:0}
+  });
 });
 
 test("turn display keeps resolved plans with feedback, then clears both at the next vote",() => {

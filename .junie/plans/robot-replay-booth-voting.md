@@ -4,34 +4,35 @@ sessionId: session-261225-191350-icv9
 
 # Requirements
 
-- On phone-width screens, show every living enemy’s plan above its head during feedback and the next turn, fully inside the arena. Preserve hidden-plan `?` and the existing resolved-plan timing.
-- With three enemies, keep plan labels clear of one another, damage numbers, name tags and robots. Shorten the sneaking label if needed.
-- Reduce unused space at the bottom of the phone arena. Make display-only changes; do not alter rules, balance, scoring, timers or levels.
+- Add a final Be the Clutch results panel titled “You vs the pros” in solo play and “The crowd vs the pros” in booth play. For each enemy count faced, show rounds won out of rounds played; omit counts not faced.
+- For two and three enemies, show the professional win rate calculated from the combined cases and wins across time buckets. For one enemy, show no professional percentage and say “1v1 is always even for pros”.
+- Beneath the panel in both modes, show “Different game, so this is just for fun.”
+- Display-only: preserve rules, scoring, timers, levels, existing per-round statistics and other game modes. Do not read match files.
 
 # Technical Design
 
-- In `index.html`, replace the all-or-nothing `clutchArrangePlanBadges()` placement used by `drawClutchArena()` with an adaptive layout that reserves space above each living enemy. Reflow projected robot positions and badge rows for narrow canvases when necessary, without changing engine state; keep labels readable, associated with their robots and within canvas bounds. Preserve the existing resolved-plan snapshots, hidden plans, depth ordering and practice behavior for both solo and booth.
-- Include actual projected bounds for active and fallen robots, identity tags and floating damage numbers in layout decisions. Give damage numbers a separate safe area when needed; keep shots and connectors aligned with display-only positions. Use the shorter “Sneaks round the side” on canvas if useful, without modifying engine rules or shared wording.
-- Adjust the Be the Clutch phone projection and canvas allocation to use vertical space better while preserving feedback, controls and booth QR visibility. Do not change the guessing-mode rendering.
+- In `index.html`, track completed, scored rounds by starting enemy count and win/loss. Reset the tally on each new solo run or booth room; deduplicate by level so repeated booth polls cannot double-count, and exclude practice. Use the existing solo `finishClutchRound()` and booth `pollBooth()` completion data; do not change the engine or server.
+- Reuse `loadClutchStats()` and sum `cases` and `wins` from all `stats.json` rows for each enemy count. Calculate the rounded percentage from total wins divided by total cases, not by averaging percentages. Show “Professional stats unavailable” for missing, invalid or zero-case data; the one-enemy message does not depend on the file.
+- Add a shared comparison renderer to the last solo result and booth `done` result, selecting the mode-specific title and displaying the disclaimer beneath the panel. Retain the current per-round statistics and guard asynchronous updates against navigation, a new run or room, and stale screen elements. Make the panel readable at desktop and phone widths without obscuring controls or the booth QR code.
 
 # Testing
 
-- Extend `index.test.js` with synthetic engine-generated positions and animation frames for one to three enemies, including overlapping source positions, fallen robots, multiple damage numbers, hidden plans, practice and solo/booth phase transitions. Assert that every required label is drawn above its enemy, inside the canvas and clear of obstacles; test both feedback and the next turn.
-- Check representative phone widths and heights, long feedback and booth QR, plus desktop regression. Use browser viewport checks if available; report any limitation rather than treating geometry assertions as a visual review.
-- Keep existing test coverage, run the full `npm test` suite and `git diff --check`; do not read real match files.
+- Extend `index.test.js` with synthetic solo and booth run results: wins and losses, omitted rows, practice exclusion, repeated polls, independent new runs and final-only rendering.
+- Verify the exact solo and booth titles and disclaimer, weighted multi-bucket rates, the exact 1v1 message, missing/invalid/empty statistics and stale asynchronous responses. Retain existing per-round statistics tests.
+- Run `npm test` and `git diff --check`; check desktop and phone layouts in a browser if available, otherwise report that limitation. Do not read match files.
 
 # Delivery Steps
 
-### ✓ Step 1: Make enemy plans reliably visible
-Every living enemy has a readable, correctly associated plan label throughout feedback and the next turn.
+### ✓ Step 1: Record run results for the comparison
+Solo and booth runs have an independent, display-only tally of completed rounds by enemy count.
 
-- Update the shared `index.html` canvas layout to adapt robot and badge placement to available arena space instead of dropping the entire badge group.
-- Account for robots, name tags and floating damage numbers; retain hidden-plan and resolved-plan behavior without changing game state.
-- Add synthetic regression tests using real projected game positions and animation frames for solo and booth play.
+- Add and reset the tally in `index.html` at solo launch and booth room creation.
+- Record each scored round once from the existing result transitions; ignore practice and deduplicate repeated booth polls.
+- Add focused synthetic tests for tallying, resets, practice and repeated polls.
 
-### ✓ Step 2: Fit the phone arena and verify displays
-The phone arena uses more of its available space while its labels, feedback and booth controls remain visible.
+### ✓ Step 2: Show the final comparison panel
+Final solo and booth results show the player’s record alongside the appropriate professional comparison.
 
-- Adjust the phone-only Be the Clutch projection and layout; preserve desktop and guessing-mode rendering.
-- Test representative phone sizes, desktop, long feedback and QR controls; perform browser checks if available.
-- Run all existing and updated tests and `git diff --check`, reporting any visual-check limitation.
+- Add shared weighted aggregation and rendering in `index.html`, with the mode-specific titles, disclaimer, specified 1v1 wording and unavailable-data fallback.
+- Integrate the panel into final results only, preserving existing per-round statistics and guarding asynchronous updates.
+- Test aggregation, all row types, stale updates and both final screens; run the full test suite and check layout where feasible.
