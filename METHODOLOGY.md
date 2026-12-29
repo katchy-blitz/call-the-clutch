@@ -58,7 +58,7 @@ Votes are anonymous and one per device, which suits a casual booth game. It does
 
 The rules live in one shared, deterministic engine (`clutch-engine.js`). Solo play, the server and the tests all use it. A seeded random generator makes rounds reproducible, so a result can be replayed and tested. Difficulty comes from the number of enemies, the turn limit, the damage values, hidden plans, decision timers and the pattern of plans, never from changing the rules.
 
-Level targets for a careful player were set at roughly 95%, 70%, 55%, 40% and 25% wins on levels 1 to 5, and automated tests check the rules and the server (45 tests at the time of writing).
+Level targets for a careful player were set at roughly 95%, 70%, 55%, 40% and 25% wins on levels 1 to 5, and automated tests check the rules and the server (More than 50 automated tests).
 
 ## How the pro statistics were made
 

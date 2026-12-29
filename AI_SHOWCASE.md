@@ -58,7 +58,7 @@ Two lessons: automated tests passed while real problems remained, and a second p
 
 ## Testing
 
-The project has 45 automated tests covering the game rules, the voting server and the statistics script. They run with `npm test`. Layout and feel were checked by playing in a browser and looking at screenshots, because tests cannot tell you whether a screen looks right.
+The project has over 50 automated tests covering the game rules, the voting server and the statistics script. They run with `npm test`. Layout and feel were checked by playing in a browser and looking at screenshots, because tests cannot tell you whether a screen looks right.
 
 I also had the finished project reviewed by an independent auditor. The review confirmed the game's core and listed what was missing from the submission.
 
