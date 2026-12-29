@@ -72,7 +72,7 @@ test("clutch booth host uses a compact, non-scrolling desktop layout",() => {
   assert.match(html,/\.booth-panel img\{width:min\(17vh,128px\);flex:0 0 min\(17vh,128px\)\}/);
   assert.match(html,/\.booth-info\{flex:1;min-width:0;text-align:left\}/);
   assert.match(inlineScript,/classList\.toggle\("booth-clutch-layout",gameType\s*===\s*"clutch"\)/);
-  assert.match(inlineScript,/classList\.remove\("clutch-layout","booth-clutch-layout","clutch-result-layout","clutch-feedback-layout"\)/);
+  assert.match(inlineScript,/classList\.remove\("clutch-layout","booth-clutch-layout","clutch-result-layout","clutch-feedback-layout","clutch-final-layout"\)/);
   for (const [width,height] of [[1366,768],[1280,720]]) {
     const qrSide = Math.min(height*.17,128), panelLimit = height*.44;
     assert.ok(qrSide <= 128 && qrSide < panelLimit,`QR fits the compact booth panel at ${width}x${height}`);
@@ -86,12 +86,18 @@ test("phone-width booth layout keeps its QR and information in a scroll-safe pan
   assert.match(inlineScript,/<div class="booth-panel"><img src="\$\{data\.qrCode\}"[^>]*><div class="booth-info">/);
 });
 
-test("final comparison wraps responsively in the result area above booth controls",() => {
+test("final comparison gets a scrollable results area while navigation and the booth QR stay visible",() => {
   assert.match(html,/\.clutch-comparison\{width:min\(100%,760px\)/);
   assert.match(html,/\.clutch-comparison li\{display:grid;grid-template-columns:minmax\(5rem/);
   assert.match(html,/@media\(max-width:640px\)\{[\s\S]*?\.clutch-comparison li\{grid-template-columns:minmax\(4\.5rem/);
-  assert.match(html,/#top\{padding-block:14px 0;max-height:34vh;overflow-y:auto/);
-  assert.match(html,/body\.clutch-layout #top\{grid-column:1;grid-row:1;max-height:28vh\}/);
+  assert.match(html,/body\.clutch-final-layout #stage\{grid-template-rows:minmax\(0,1fr\) auto\}/);
+  assert.match(html,/body\.clutch-final-layout #arena,body\.clutch-final-layout #mute\{display:none\}/);
+  assert.match(html,/body\.clutch-final-layout #top\{grid-column:1;grid-row:1;min-height:0;max-height:none;overflow-y:auto/);
+  assert.match(html,/body\.clutch-final-layout #bottom\{grid-column:1;grid-row:2;margin-top:0;max-height:40vh;overflow-y:auto/);
+  for (const [width,height] of [[1366,768],[1280,720],[390,844],[375,667]]) {
+    const qrSide = width <= 640 ? 96 : Math.min(height*.17,128);
+    assert.ok(qrSide < height*.4,`the final booth QR fits the reserved lower panel at ${width}x${height}`);
+  }
 });
 
 test("turn feedback gets an unclipped wrapping header while booth QR and controls remain rendered",() => {
@@ -380,11 +386,12 @@ test("final comparison reports missing, invalid and zero-case professional stats
 });
 
 test("comparison panels render only on the final solo and booth results",() => {
+  const soloFinalLayouts = [];
   const context = {
     clutchEngine,clutchConfig:{levels:[{},{},{},{},{}]},clutchLevel:4,
     clutchState:clutchEngine.createRound({level:5,seed:"final-panel"}),clutchRoundScore:{total:100},clutchRunScore:100,
     clutchRunResults:{1:{played:1,wins:1},2:{played:0,wins:0},3:{played:0,wins:0}},
-    setClutchResultLayout(){},clutchMeta:() => "",clutchScoreBreakdown:() => "",clutchMeters:() => "",
+    setClutchResultLayout(){},setClutchFinalLayout(enabled) { soloFinalLayouts.push(enabled); },clutchMeta:() => "",clutchScoreBreakdown:() => "",clutchMeters:() => "",
     top_:{innerHTML:""},bottom:{innerHTML:""},$id:null,$:id => ({onclick:null}),
     clutchComparisonMarkup:(title,tally,stats,id) => `<section id="${id}"><h3>${title}</h3></section>`
   };
@@ -392,15 +399,22 @@ test("comparison panels render only on the final solo and booth results",() => {
   vm.runInContext(functionSlice("function renderClutchResult()","function clutchStatsMessage("),context);
   context.renderClutchResult();
   assert.doesNotMatch(context.top_.innerHTML,/clutch-comparison/);
+  assert.equal(soloFinalLayouts.at(-1),false);
   context.clutchLevel = 5;
   context.renderClutchResult();
   assert.match(context.top_.innerHTML,/id="clutch-comparison"><h3>You vs the pros<\/h3>/);
+  assert.match(context.top_.innerHTML,/<p class="clutch-goal">Run complete\.<\/p>/);
+  assert.doesNotMatch(context.top_.innerHTML,/Round over\. Get ready for the next one\./);
+  assert.equal(soloFinalLayouts.at(-1),true);
+  assert.match(context.bottom.innerHTML,/id="clutch-next"/);
+  assert.match(context.bottom.innerHTML,/Choose a mode/);
 
   const elements = {};
+  const boothFinalLayouts = [];
   const booth = {
     clutchEngine,booth:{clutchFeedback:""},clutchTutorialContext:"solo",
     clutchMoveInfo:{},clutchMeters:() => "",clutchScoreBreakdown:() => "",boothClutchMeta:() => "",
-    setClutchFeedbackLayout(){},renderClutchTutorial(){},updateBoothClutchStats(){},simulateCrowd(){},finishBoothPractice(){},nextBoothRound(){},home(){},
+    setClutchFeedbackLayout(){},setClutchFinalLayout(enabled) { boothFinalLayouts.push(enabled); },renderClutchTutorial(){},updateBoothClutchStats(){},simulateCrowd(){},finishBoothPractice(){},nextBoothRound(){},home(){},
     clutchRunResults:{1:{played:0,wins:0},2:{played:1,wins:1},3:{played:0,wins:0}},
     clutchComparisonMarkup:(title,tally,stats,id) => `<section id="${id}"><h3>${title}</h3></section>`,
     top_:{innerHTML:""},bottom:{innerHTML:""},$:id => elements[id] || (elements[id]={onclick:null})
@@ -412,8 +426,12 @@ test("comparison panels render only on the final solo and booth results",() => {
     runScore:123,roundScore:{won:true,total:123},gameType:"clutch"};
   booth.renderBoothClutch({...shared,phase:"level-done"});
   assert.doesNotMatch(booth.top_.innerHTML,/booth-clutch-comparison/);
+  assert.equal(boothFinalLayouts.at(-1),false);
   booth.renderBoothClutch({...shared,phase:"done"});
   assert.match(booth.top_.innerHTML,/id="booth-clutch-comparison"><h3>The crowd vs the pros<\/h3>/);
+  assert.match(booth.top_.innerHTML,/<p class="clutch-goal">Run complete\.<\/p>/);
+  assert.doesNotMatch(booth.top_.innerHTML,/Round over\. Get ready for the next one\./);
+  assert.equal(boothFinalLayouts.at(-1),true);
   assert.match(booth.bottom.innerHTML,/src="qr"/);
   assert.match(booth.bottom.innerHTML,/id="end-booth"/);
 });

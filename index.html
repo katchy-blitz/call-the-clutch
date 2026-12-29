@@ -166,6 +166,10 @@ body.clutch-layout .move-choice small{font-size:.64rem;line-height:1.05}
 body.clutch-layout .beats-chip{font-size:.58rem;margin-top:3px;padding:2px 4px}
 }
 @media(max-width:640px){.clutch-intro{padding:12px}.counter-table{font-size:.72rem}.counter-table th,.counter-table td{padding:4px 3px}}
+body.clutch-final-layout #stage{grid-template-rows:minmax(0,1fr) auto}
+body.clutch-final-layout #arena,body.clutch-final-layout #mute{display:none}
+body.clutch-final-layout #top{grid-column:1;grid-row:1;min-height:0;max-height:none;overflow-y:auto;padding-block:10px}
+body.clutch-final-layout #bottom{grid-column:1;grid-row:2;margin-top:0;max-height:40vh;overflow-y:auto;gap:4px}
 </style>
 <div id="stage">
   <canvas id="arena" role="img" aria-label="Arena seen from above and behind"></canvas>
@@ -229,6 +233,10 @@ function setClutchFeedbackLayout(enabled) {
 function setClutchResultLayout(enabled) {
   const active = document.body.classList.contains("clutch-result-layout");
   if (active !== enabled) { document.body.classList.toggle("clutch-result-layout",enabled); size(); }
+}
+function setClutchFinalLayout(enabled) {
+  const active = document.body.classList.contains("clutch-final-layout");
+  if (active !== enabled) { document.body.classList.toggle("clutch-final-layout",enabled); size(); }
 }
 function P(x, y, z=0) { // tilted camera
   const depth = (y + 8) / 86, k = .72 + .34*depth, s = Math.min(W/122, H/108);
@@ -684,7 +692,7 @@ const shout = (text, color) => { flash.innerHTML = `<span style="color:var(--${c
 const boardHtml = () => board.length ? "<ol>" + board.map((r,i) => `<li><span>${i+1}. ${String(r.name).replace(/[<>&]/g,"")}</span><span>${+r.score}</span></li>`).join("") + "</ol>" : "";
 function home() {
   clearTimeout(idle); if (booth) clearTimeout(booth.pollTimer); booth = null; deck = null; clutchState = null; clutchAnimation = null; clutchPracticeBase = null; clutchPracticeActive = false; mode = "home"; scene = ROUNDS[0]; flash.innerHTML = "";
-  document.body.classList.remove("clutch-layout","booth-clutch-layout","clutch-result-layout","clutch-feedback-layout"); size();
+  document.body.classList.remove("clutch-layout","booth-clutch-layout","clutch-result-layout","clutch-feedback-layout","clutch-final-layout"); size();
   $("clutch-tutorial").hidden = true; $("clutch-tutorial").innerHTML = ""; clutchTutorialStep = -1; clutchPauseStarted = 0;
   document.querySelectorAll(".tutorial-focus").forEach(element => element.classList.remove("tutorial-focus"));
   top_.innerHTML = ""; bottom.innerHTML = "";
@@ -933,9 +941,9 @@ function finishClutchRound() {
   renderClutchResult(); updateClutchStats();
 }
 function renderClutchResult() {
-  setClutchResultLayout(true);
   const last = clutchLevel === clutchConfig.levels.length, result = clutchState.won ? "Round won" : "Round lost";
-  top_.innerHTML = `<p class="clutch-goal">${clutchEngine.getGoal(clutchState)}</p>${clutchMeta()}<h2>${result}</h2><p>Health ${Math.round(clutchState.health)} · Turns left ${clutchState.turnsLeft}</p>
+  setClutchResultLayout(true); setClutchFinalLayout(last);
+  top_.innerHTML = `<p class="clutch-goal">${last ? "Run complete." : clutchEngine.getGoal(clutchState)}</p>${clutchMeta()}<h2>${result}</h2><p>Health ${Math.round(clutchState.health)} · Turns left ${clutchState.turnsLeft}</p>
     ${clutchScoreBreakdown(clutchRoundScore)}<p class="dim" id="clutch-pro-stats">Loading professional stats…</p>${last ? `<h2>Final score ${clutchRunScore}</h2>${clutchComparisonMarkup("You vs the pros",clutchRunResults,undefined,"clutch-comparison","You")}` : `<p class="dim">Run total: ${clutchRunScore}</p>`}`;
   bottom.innerHTML = `<div class="clutch-panel">${clutchMeters()}<button class="go" id="clutch-next">${last ? "Choose a mode" : `Level ${clutchLevel+1}`}</button></div>`;
   $("clutch-next").onclick = () => {
@@ -992,7 +1000,7 @@ function boothStory(r) {
 }
 function boothError(message) {
   if (booth) clearTimeout(booth.pollTimer);
-  document.body.classList.remove("clutch-layout","booth-clutch-layout","clutch-result-layout","clutch-feedback-layout"); size();
+  document.body.classList.remove("clutch-layout","booth-clutch-layout","clutch-result-layout","clutch-feedback-layout","clutch-final-layout"); size();
   booth = null; mode = "home"; $("rules").hidden = true;
   top_.innerHTML = `<h2>Booth unavailable</h2><p>${message}</p>`;
   bottom.innerHTML = `<button class="go" id="booth-back">Back</button>`;
@@ -1021,7 +1029,7 @@ async function createBooth(gameType,buttonId) {
     const response = await fetch("/api/rooms",options);
     if (!response.ok) throw new Error("Room creation failed");
     const room = await response.json();
-    document.body.classList.remove("clutch-result-layout","clutch-feedback-layout"); document.body.classList.toggle("clutch-layout",gameType === "clutch"); document.body.classList.toggle("booth-clutch-layout",gameType === "clutch"); size();
+    document.body.classList.remove("clutch-result-layout","clutch-feedback-layout","clutch-final-layout"); document.body.classList.toggle("clutch-layout",gameType === "clutch"); document.body.classList.toggle("booth-clutch-layout",gameType === "clutch"); size();
     booth = {gameType,roomCode:room.roomCode,screenToken:room.screenToken,phase:null,roundNumber:0,momentNumber:0,clutchState:null,clutchRunResults:gameType === "clutch" ? newClutchRunResults() : null,clutchCountedLevels:new Set(),clutchAnimation:null,clutchFeedback:"",clutchResolvedPlans:null,tutorialSubmitting:false,practiceSubmitting:false,tutorialRequested:showTutorial,pollTimer:null,polling:false,rendered:false};
     if (showTutorial) { clutchTutorialContext = "booth"; clutchTutorialStep = 0; }
     $("rules").hidden = true; top_.innerHTML = "<h2>Opening booth</h2><p>Preparing this room's vote...</p>";
@@ -1078,11 +1086,11 @@ function boothClutchSituation(state) {
   return {enemies:state.enemies.length,timeBucket:clutchEngine.getTimeBucket(state.maxTurns)};
 }
 function renderBoothClutch(data) {
-  setClutchFeedbackLayout(data.phase === "animation");
+  setClutchFeedbackLayout(data.phase === "animation"); setClutchFinalLayout(data.phase === "done");
   const state = data.state, activeEnemies = state.enemies.filter(enemy => enemy.status === "active").length;
   const meta = boothClutchMeta(data), counts = Object.entries(data.voteCounts || {}).map(([move,count]) => `${clutchMoveInfo[move]?.label || move} ${count}`).join(" · ");
   const practice = data.phase === "practice";
-  const goal = `<p class="clutch-goal">${clutchEngine.getGoal(state)}</p>`;
+  const goal = `<p class="clutch-goal">${data.phase === "done" ? "Run complete." : clutchEngine.getGoal(state)}</p>`;
   if (data.phase === "tutorial") top_.innerHTML = `${goal}${meta}<h2>Quick tour</h2><p>The untimed practice move starts after you finish or skip the tour.</p>`;
   else if (practice) top_.innerHTML = `${goal}${meta}<h2>Untimed practice turn</h2><p>Try any move. Nothing is lost. Vote on a move, then the host will play it.</p>`;
   else if (data.phase === "voting") top_.innerHTML = `${goal}${meta}<h2>Choose the next move</h2><p>${activeEnemies ? `${activeEnemies} ${activeEnemies === 1 ? "enemy" : "enemies"} active` : "No enemies remain"} · The most-voted move plays.</p>${booth.clutchFeedback ? `<p role="status">${booth.clutchFeedback}</p>` : ""}`;

@@ -36,3 +36,10 @@ Final solo and booth results show the player’s record alongside the appropriat
 - Add shared weighted aggregation and rendering in `index.html`, with the mode-specific titles, disclaimer, specified 1v1 wording and unavailable-data fallback.
 - Integrate the panel into final results only, preserving existing per-round statistics and guarding asynchronous updates.
 - Test aggregation, all row types, stale updates and both final screens; run the full test suite and check layout where feasible.
+
+### ✓ Step 3: Keep final comparison results fully visible
+The completed solo and booth screens show the full comparison and completion message while keeping navigation and booth QR controls visible.
+
+- Hide or shrink the arena and allow the result region to use available space or scroll at desktop and phone widths.
+- Replace the final result's next-round message with “Run complete.” without changing non-final screens.
+- Add layout and wording regressions; run tests and `git diff --check`.
