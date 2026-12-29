@@ -170,6 +170,10 @@ body.clutch-final-layout #stage{grid-template-rows:minmax(0,1fr) auto}
 body.clutch-final-layout #arena,body.clutch-final-layout #mute{display:none}
 body.clutch-final-layout #top{grid-column:1;grid-row:1;min-height:0;max-height:none;overflow-y:auto;padding-block:10px}
 body.clutch-final-layout #bottom{grid-column:1;grid-row:2;margin-top:0;max-height:40vh;overflow-y:auto;gap:4px}
+@media(max-width:640px){
+body.clutch-final-layout #top{max-height:none;overflow:visible}
+body.clutch-final-layout #bottom{max-height:none;overflow:visible}
+}
 </style>
 <div id="stage">
   <canvas id="arena" role="img" aria-label="Arena seen from above and behind"></canvas>

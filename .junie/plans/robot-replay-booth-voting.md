@@ -43,3 +43,9 @@ The completed solo and booth screens show the full comparison and completion mes
 - Hide or shrink the arena and allow the result region to use available space or scroll at desktop and phone widths.
 - Replace the final result's next-round message with “Run complete.” without changing non-final screens.
 - Add layout and wording regressions; run tests and `git diff --check`.
+
+### ✓ Step 4: Use phone height for final results
+On phone-width screens, the final solo and booth comparison fits without scrolling inside the results area while the mode button remains visible.
+
+- Let the final results area use available vertical space and preserve the booth QR and navigation controls.
+- Add focused phone CSS cascade and final-screen control tests; run the requested validation.

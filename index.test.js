@@ -86,7 +86,7 @@ test("phone-width booth layout keeps its QR and information in a scroll-safe pan
   assert.match(inlineScript,/<div class="booth-panel"><img src="\$\{data\.qrCode\}"[^>]*><div class="booth-info">/);
 });
 
-test("final comparison gets a scrollable results area while navigation and the booth QR stay visible",() => {
+test("final comparison uses phone height without an internally scrolling result area",() => {
   assert.match(html,/\.clutch-comparison\{width:min\(100%,760px\)/);
   assert.match(html,/\.clutch-comparison li\{display:grid;grid-template-columns:minmax\(5rem/);
   assert.match(html,/@media\(max-width:640px\)\{[\s\S]*?\.clutch-comparison li\{grid-template-columns:minmax\(4\.5rem/);
@@ -94,6 +94,8 @@ test("final comparison gets a scrollable results area while navigation and the b
   assert.match(html,/body\.clutch-final-layout #arena,body\.clutch-final-layout #mute\{display:none\}/);
   assert.match(html,/body\.clutch-final-layout #top\{grid-column:1;grid-row:1;min-height:0;max-height:none;overflow-y:auto/);
   assert.match(html,/body\.clutch-final-layout #bottom\{grid-column:1;grid-row:2;margin-top:0;max-height:40vh;overflow-y:auto/);
+  assert.match(html,/@media\(max-width:640px\)\{[\s\S]*?body\.clutch-final-layout #top\{max-height:none;overflow:visible/);
+  assert.match(html,/@media\(max-width:640px\)\{[\s\S]*?body\.clutch-final-layout #bottom\{max-height:none;overflow:visible/);
   for (const [width,height] of [[1366,768],[1280,720],[390,844],[375,667]]) {
     const qrSide = width <= 640 ? 96 : Math.min(height*.17,128);
     assert.ok(qrSide < height*.4,`the final booth QR fits the reserved lower panel at ${width}x${height}`);
