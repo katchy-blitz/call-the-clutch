@@ -3,6 +3,7 @@
 Call the Clutch is a mini game for esports event booths. This document explains the problem it addresses, how it works, and how its numbers were made.
 
 **Live demo:** DEMO_URL_HERE
+
 **Source:** https://github.com/katchy-blitz/call-the-clutch
 
 ## The problem
@@ -68,7 +69,7 @@ After each turn the game shows how often professional players won a comparable s
 3. Each situation is filed by the number of enemies and by the time left in the round (0 to 14, 15 to 29, 30 to 59, or 60 and more seconds). The script records whether that lone player's team went on to win the round.
 4. Only totals are saved, in `stats.json`: enemy count, time bucket, number of cases and number of wins. No match, team or player names, identifiers or positions are kept, and the match files are never copied into the project or the repository.
 
-About 63,000 situations were counted. For two enemies the pros win about 16% of the time, and for three enemies about 3.7%. For one enemy the figure is 50% by construction, because both sides are counted in a one against one. The game says so in words instead of showing a misleading percentage.
+About 63,000 situations were counted. For two enemies the pros win about 16% of the time, and for three enemies about 4%. For one enemy the figure is 50% by construction, because both sides are counted in a one against one. The game says so in words instead of showing a misleading percentage.
 
 The deployed game uses practice scenarios, not real match rounds, and the original data is not published anywhere.
 
