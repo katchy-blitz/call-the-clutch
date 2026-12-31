@@ -53,6 +53,7 @@ The second example matters. Without "display-only", a layout fix can quietly cha
 | A lost round still showed a "Win bonus" | Playing a round and losing | Losing now pays a small consolation amount only |
 | Enemy plan labels overlapped, or were missing on phones | Screenshots at phone and desktop sizes | Labels moved clear of robots and numbers |
 | The pros' percentage for 1v1 was exactly 50% | Reading the generated statistics | The game now explains that 1v1 is always even |
+| The game was too easy: every plan was shown and the buttons said which move beat it, so a careful player always won | I played the whole game myself and found it had no suspense | Added wavering enemies that may change their plan, hid the hints from level 3, and made the later levels much harder |
 
 Two lessons: automated tests passed while real problems remained, and a second pair of eyes, human or AI, found things Junie's own tests did not.
 
