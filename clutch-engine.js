@@ -27,11 +27,11 @@
       duck:{label:"Duck and counter",description:"Duck low, then counter.",beats:"sneaking",neutral:"charging",loses:"waiting"}
     },
     levels:[
-      {enemies:1,turns:5,decisionSeconds:12,hiddenPlans:0,repeatPlanChance:.65},
-      {enemies:2,turns:4,decisionSeconds:10,hiddenPlans:0,repeatPlanChance:.6},
-      {enemies:2,turns:3,decisionSeconds:8,hiddenPlans:0,repeatPlanChance:.55},
-      {enemies:3,turns:3,decisionSeconds:7,hiddenPlans:1,repeatPlanChance:.5},
-      {enemies:3,turns:2,decisionSeconds:6,hiddenPlans:2,repeatPlanChance:0}
+      {enemies:1,turns:5,decisionSeconds:12,hiddenPlans:0,repeatPlanChance:.65,waveringEnemies:0,waveringChance:0,startingHealth:100},
+      {enemies:2,turns:4,decisionSeconds:10,hiddenPlans:0,repeatPlanChance:.6,waveringEnemies:1,waveringChance:.3,startingHealth:30},
+      {enemies:2,turns:3,decisionSeconds:8,hiddenPlans:0,repeatPlanChance:.55,waveringEnemies:[{count:1,chance:.35},{count:2,chance:.65}],waveringChance:.45,startingHealth:30},
+      {enemies:3,turns:3,decisionSeconds:7,hiddenPlans:1,repeatPlanChance:.5,waveringEnemies:[{count:2,chance:.5},{count:3,chance:.5}],waveringChance:.55,startingHealth:41},
+      {enemies:3,turns:2,decisionSeconds:6,hiddenPlans:2,repeatPlanChance:.45,waveringEnemies:3,waveringChance:.65,startingHealth:41}
     ],
     scoring:{win:250,loss:25,health:2,turn:40,streak:50}
   });
@@ -89,6 +89,18 @@
     } else {
       for (let i=0;i<settings.enemies;i++) initialPlans.push(randomPlan(state));
     }
+    let waveringEnemyCount = settings.waveringEnemies;
+    if (Array.isArray(waveringEnemyCount)) {
+      const roll = random(state);
+      let totalChance = 0;
+      waveringEnemyCount = waveringEnemyCount.find(option => (totalChance += option.chance) > roll)?.count || waveringEnemyCount.at(-1).count;
+    }
+    const waveringOrder = Array.from({length:settings.enemies},(_,index) => index);
+    for (let index=waveringOrder.length-1;index>0;index--) {
+      const swap = Math.floor(random(state)*(index+1));
+      [waveringOrder[index],waveringOrder[swap]] = [waveringOrder[swap],waveringOrder[index]];
+    }
+    const waveringIndices = new Set(waveringOrder.slice(0,waveringEnemyCount));
     const enemies = [];
     for (let i=0;i<settings.enemies;i++) {
       let position = positions.enemies[i];
@@ -96,7 +108,7 @@
         const angle = (i / Math.max(settings.enemies,1)) * Math.PI * 2 + random(state) * .3;
         position = [50 + Math.cos(angle) * 34,50 + Math.sin(angle) * 24];
       }
-      enemies.push({id:`enemy-${i+1}`,position,hidden:i < settings.hiddenPlans,status:"active",plan:initialPlans[i],repeatCount:0,hasActed:false});
+      enemies.push({id:`enemy-${i+1}`,position,hidden:i < settings.hiddenPlans,status:"active",plan:initialPlans[i],repeatCount:0,hasActed:false,wavering:waveringIndices.has(i),waveringChance:settings.waveringChance});
     }
     return {
       level,
@@ -107,8 +119,8 @@
       turnsLeft:settings.turns,
       maxTurns:settings.turns,
       decisionSeconds:settings.decisionSeconds,
-      health:CLUTCH_DIFFICULTY_CONFIG.maxHealth,
-      maxHealth:CLUTCH_DIFFICULTY_CONFIG.maxHealth,
+      health:settings.startingHealth,
+      maxHealth:settings.startingHealth,
       complete:false,
       won:false,
       rngState:state.rngState,
@@ -186,6 +198,12 @@
         hits.set(key,group);
       }
     }
+    const changed = new Map();
+    for (const event of events) if (event.type === "wavering-change") changed.set(event.to,(changed.get(event.to) || 0)+1);
+    for (const [planName,count] of changed) {
+      const plan = getEnemyPlanInfo(planName), subject = count === 1 ? "the wavering enemy" : `${countLabel(count)} wavering enemies`;
+      parts.push(`${subject} changed ${count === 1 ? "its" : "their"} mind and used the ${plan.label.toLowerCase()} plan`);
+    }
     for (const [planName,count] of downs) {
       const plan = getEnemyPlanInfo(planName);
       parts.push(count === 1 ? `the ${plan.short} enemy went down` : `${countLabel(count)} ${plan.short} enemies went down`);
@@ -209,9 +227,16 @@
     next.turnsLeft = Math.max(0,next.turnsLeft-1);
 
     for (const enemy of activeEnemies(next)) {
-      const plan = enemy.plan;
+      const shownPlan = enemy.plan;
+      let plan = shownPlan;
+      if (enemy.wavering && random(next)<enemy.waveringChance) {
+        const alternatives = Object.keys(CLUTCH_DIFFICULTY_CONFIG.plans).filter(candidate => candidate !== shownPlan);
+        plan = alternatives[Math.floor(random(next)*alternatives.length)];
+        events.push({type:"wavering-change",enemyId:enemy.id,from:shownPlan,to:plan});
+      }
+      enemy.plan = plan;
       const outcome = plan === moveConfig.beats ? "beaten" : plan === moveConfig.neutral ? "neutral" : "losing";
-      events.push({type:"plan-resolved",enemyId:enemy.id,plan,outcome});
+      events.push({type:"plan-resolved",enemyId:enemy.id,plan,shownPlan,wavering:enemy.wavering,outcome});
       enemy.hasActed = true;
       if (outcome === "beaten") {
         enemy.status = "eliminated";

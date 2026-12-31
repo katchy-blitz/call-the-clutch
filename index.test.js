@@ -7,6 +7,7 @@ const clutchEngine = require("./clutch-engine");
 
 const html = fs.readFileSync(path.join(__dirname,"index.html"),"utf8");
 const inlineScript = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+const phoneHtml = fs.readFileSync(path.join(__dirname,"phone.html"),"utf8");
 
 function functionSlice(start,end) {
   const startAt = inlineScript.indexOf(start);
@@ -16,7 +17,7 @@ function functionSlice(start,end) {
   return inlineScript.slice(startAt,endAt);
 }
 
-function makeSoloTutorialHarness(step) {
+function makeSoloTutorialHarness(step,{practice=false,level=1}={}) {
   const tutorialLayer = {hidden:false,innerHTML:""};
   let buttons = [], markup = "", selectedMove = null;
   const bottom = {
@@ -37,9 +38,9 @@ function makeSoloTutorialHarness(step) {
     document:{querySelectorAll:() => [],querySelector:() => null},
     performance:{now:() => 100000},
     clutchEngine,
-    clutchState:clutchEngine.createRound({level:1,seed:12345}),
-    clutchPracticeActive:false,
-    clutchLevel:1,
+    clutchState:clutchEngine.createRound({level,seed:12345}),
+    clutchPracticeActive:practice,
+    clutchLevel:level,
     clutchConfig:clutchEngine.CLUTCH_DIFFICULTY_CONFIG,
     clutchDeadline:13000,
     clutchPauseStarted:1000,
@@ -174,7 +175,7 @@ test("phone layout reserves a Sound row outside the enlarged arena",() => {
 });
 
 test("solo clutch shows exactly three concise counter buttons",() => {
-  const harness = makeSoloTutorialHarness(-1);
+  const harness = makeSoloTutorialHarness(-1,{practice:true});
   assert.deepEqual(harness.buttons.map(button => button.dataset.move).sort(),["duck","flank","stand"]);
   assert.match(harness.markup,/<strong>Stand and shoot<\/strong>/);
   assert.match(harness.markup,/<small>Hold your ground and fire\.<\/small>/);
@@ -182,6 +183,43 @@ test("solo clutch shows exactly three concise counter buttons",() => {
   assert.match(harness.markup,/<span class="beats-chip">Beats Waiting<\/span>/);
   assert.match(harness.markup,/<span class="beats-chip">Beats Sneaking<\/span>/);
   assert.doesNotMatch(harness.markup.slice(harness.markup.indexOf(`<div class="move-grid">`)),/\d/);
+});
+
+test("level-one counter hints and highlights disappear after practice",() => {
+  const duringPractice = makeSoloTutorialHarness(-1,{practice:true});
+  assert.match(duringPractice.markup,/Beats Charging/);
+  const afterPractice = makeSoloTutorialHarness(-1);
+  const moveButtons = afterPractice.markup.slice(afterPractice.markup.indexOf(`<div class="move-grid">`));
+  assert.doesNotMatch(moveButtons,/beats-chip|Good choice|suggested|Beats Charging|Beats Waiting|Beats Sneaking/i);
+  assert.doesNotMatch(moveButtons,/aria-label="[^"]*Beats/);
+  assert.match(afterPractice.markup,/<small>Hold your ground and fire\.<\/small>/);
+});
+
+test("booth screen and phone remove level-one counter hints after practice without changing votes",() => {
+  const context = {
+    clutchEngine,clutchMoveInfo:Object.fromEntries(Object.keys(clutchEngine.CLUTCH_DIFFICULTY_CONFIG.moves).map(move => [move,clutchEngine.getMoveInfo(move)])),
+    booth:{clutchFeedback:"",clutchRunResults:{}},clutchTutorialContext:"solo",clutchRunResults:{},
+    setClutchFeedbackLayout(){},setClutchFinalLayout(){},clutchMeters:() => "<div>Health and Turns left</div>",
+    clutchScoreBreakdown:() => "",boothClutchMeta:() => "<div>Room A1B2</div>",renderClutchTutorial(){},
+    simulateCrowd(){},finishBoothPractice(){},nextBoothRound(){},home(){},updateBoothClutchStats(){},
+    clutchComparisonMarkup:() => "",top_:{innerHTML:""},bottom:{innerHTML:""},
+    $:id => elements[id] || (elements[id]={onclick:null}),
+  };
+  const elements = {};
+  vm.createContext(context);
+  vm.runInContext(functionSlice("function boothClutchMeta(","async function finishBoothTutorial("),context);
+  vm.runInContext(functionSlice("function renderBoothClutch(","async function finishBoothTutorial("),context);
+  const common = {state:clutchEngine.createRound({level:1,seed:313}),roomCode:"A1B2",roundNumber:1,momentNumber:1,qrCode:"qr",voteCounts:{stand:2},voteCount:2,secondsLeft:8,durationSeconds:12};
+  context.renderBoothClutch({...common,phase:"practice"});
+  assert.match(context.bottom.innerHTML,/Beats Charging/);
+  context.renderBoothClutch({...common,phase:"voting"});
+  assert.doesNotMatch(context.bottom.innerHTML,/beats-chip|Good choice|Beats Charging|Beats Waiting|Beats Sneaking/i);
+  assert.match(context.bottom.innerHTML,/src="qr"/);
+  assert.match(context.bottom.innerHTML,/Stand and shoot/);
+  assert.match(phoneHtml,/const signature = `\$\{legal\.join\("\|"\)\}:\$\{showCounterHints\}`/);
+  assert.match(phoneHtml,/showCounterHints \? `<span class="beats-chip">\$\{info\[2\]\}<\/span>` : ""/);
+  assert.match(phoneHtml,/data-choice="\$\{choice\}"/);
+  assert.match(phoneHtml,/vote\(button\.dataset\.choice\)/);
 });
 
 test("clutch canvas scales up robots and draws plan, shot, hit and reduced-motion effects",() => {
@@ -193,6 +231,9 @@ test("clutch canvas scales up robots and draws plan, shot, hit and reduced-motio
   assert.match(inlineScript,/function clutchDamageBounds\(/);
   assert.match(inlineScript,/getEnemyPlanInfo\(plan\)/);
   assert.match(inlineScript,/const identityPoint = \[base\[0\],base\[1\]\+8\*base\[2\]\]/);
+  assert.match(inlineScript,/↯ MAY CHANGE/);
+  assert.match(inlineScript,/badge\.mayChange && !calm/);
+  assert.match(inlineScript,/height:lines\.length\*fontSize\*1\.15\+14\+\(mayChange\?Math\.max\(8/);
   assert.match(inlineScript,/event\.damage/);
   assert.match(inlineScript,/totalHit >= 30/);
   assert.match(inlineScript,/!calm && animation/);
@@ -226,10 +267,10 @@ test("plan labels fit above engine-generated enemies and clear damage on phone a
         : result.state.enemies.filter(enemy => enemy.status === "active");
       const fontSize = context.clutchPlanFontSize(scenario.width,scenario.height);
       const slotGap = 4, slotWidth = (scenario.width-16-slotGap*(enemyCount-1))/enemyCount;
-      const plansShown = shownEnemies.map(enemy => ({enemy,text:planFor(enemy)}));
-      const requests = plansShown.map(({enemy,text}) => {
+      const plansShown = shownEnemies.map(enemy => ({enemy,text:planFor(enemy),mayChange:frame === "next" && enemy.wavering}));
+      const requests = plansShown.map(({enemy,text,mayChange}) => {
         const maxWidth = scenario.width <= 640 ? Math.max(72,slotWidth-4) : Math.max(72,Math.min(260,scenario.width-20));
-        return {enemy,text,...context.clutchPlanBadgeMetrics(text,fontSize,maxWidth,value => value.length*fontSize*.52)};
+        return {enemy,text,mayChange,...context.clutchPlanBadgeMetrics(text,fontSize,maxWidth,value => value.length*fontSize*.52,mayChange)};
       });
       const maxBadgeHeight = Math.max(0,...requests.map(request => request.height));
       const actors = [{id:"hero",me:true,position:result.state.hero.position},...result.state.enemies.map(enemy => ({id:enemy.id,me:false,position:enemy.position,status:enemy.status}))];
@@ -621,6 +662,7 @@ test("turn display keeps resolved plans with feedback, then clears both at the n
   vm.runInContext(functionSlice("function syncBoothClutchDisplay(","async function createBooth("),context);
 
   const before = clutchEngine.createRound({level:5,seed:"display-hidden-plan"});
+  before.enemies.forEach(enemy => { enemy.wavering = false; });
   before.enemies[0].plan = "waiting";
   assert.equal(clutchEngine.getEnemyPlan(before.enemies[0]),null);
   const result = clutchEngine.resolveMove(before,"stand");
@@ -684,7 +726,7 @@ test("first clutch start waits for one intro Start and the home link can reopen 
   assert.equal(context.launches,0,"the level must not launch before Start");
   assert.equal(rules.hidden,false);
   assert.equal((rules.innerHTML.match(/id="start-clutch-intro"/g) || []).length,1);
-  for (const phrase of ["gold robot","last one left on your team","every red enemy","Turns left","Health","zero","15","30","Charging","Waiting","Sneaking","Points","streak bonus"]) assert.ok(rules.innerHTML.toLowerCase().includes(phrase.toLowerCase()),`missing intro detail: ${phrase}`);
+  for (const phrase of ["gold robot","last one left on your team","every red enemy","Turns left","Health","zero","15","30","Charging","Waiting","Sneaking","Flickering enemies may change their mind.","Points","streak bonus"]) assert.ok(rules.innerHTML.toLowerCase().includes(phrase.toLowerCase()),`missing intro detail: ${phrase}`);
   assert.doesNotMatch(rules.innerHTML,/bomb|noise|peek|hold|sprint|decoy|plant|defuse/i);
   assert.equal((rules.innerHTML.match(/<button/g) || []).length,1,"intro should have one Start button");
   assert.match(html,/id="how-to-play"/);

@@ -19,15 +19,41 @@ const {
 function carefulRound(level,seed) {
   let state = createRound({level,seed});
   const events = [];
+  const pick = seededPicker(seed ^ 0x9e3779b9);
   while (!state.complete) {
     const visible = state.enemies.filter(enemy => enemy.status === "active").map(getEnemyPlan).filter(Boolean);
     const choices = Object.entries(CLUTCH_DIFFICULTY_CONFIG.moves).map(([move,config]) => ({move,count:visible.filter(plan => plan === config.beats).length}));
-    const move = choices.sort((a,b) => b.count-a.count)[0].move;
+    const best = Math.max(...choices.map(choice => choice.count));
+    const move = pick(choices.filter(choice => choice.count === best).map(choice => choice.move));
     const result = resolveMove(state,move);
     state = result.state;
     events.push(...result.events);
   }
   return {state,events};
+}
+
+function randomRound(level,seed) {
+  let state = createRound({level,seed});
+  const events = [], pick = seededPicker(Math.imul(seed,0x45d9f3b)+0x27100001);
+  while (!state.complete) {
+    const result = resolveMove(state,pick(getLegalMoves(state)));
+    state = result.state;
+    events.push(...result.events);
+  }
+  return {state,events};
+}
+
+function seededPicker(seed) {
+  const random = seededRandom(seed);
+  return choices => choices[Math.floor(random()*choices.length)];
+}
+
+function seededRandom(seed) {
+  let value = seed >>> 0 || 0x6d2b79f5;
+  return () => {
+    value ^= value << 13; value ^= value >>> 17; value ^= value << 5;
+    return (value >>> 0)/0x100000000;
+  };
 }
 
 test("difficulty levels use the requested enemies, turns, timers and hidden plans",() => {
@@ -37,6 +63,9 @@ test("difficulty levels use the requested enemies, turns, timers and hidden plan
   assert.deepEqual(levels.map(level => level.turns),[5,4,3,3,2]);
   assert.deepEqual(levels.map(level => level.decisionSeconds),[12,10,8,7,6]);
   assert.deepEqual(levels.map(level => level.hiddenPlans),[0,0,0,1,2]);
+  assert.deepEqual(levels.map(level => level.waveringEnemies),[0,1,[{count:1,chance:.35},{count:2,chance:.65}],[{count:2,chance:.5},{count:3,chance:.5}],3]);
+  assert.deepEqual(levels.map(level => level.waveringChance),[0,.3,.45,.55,.65]);
+  assert.deepEqual(levels.map(level => level.startingHealth),[100,30,30,41,41]);
   assert.deepEqual(CLUTCH_DIFFICULTY_CONFIG.damage,{beaten:0,neutral:15,losing:30});
 });
 
@@ -66,11 +95,13 @@ test("countered, neutral and losing enemies produce exactly 0, 15 and 30 damage"
 test("one move resolves every living enemy independently and emits animation events",() => {
   const state = createRound({level:2,seed:9});
   state.enemies[0].plan = "charging";
+  state.enemies[0].wavering = false;
   state.enemies[1].plan = "waiting";
+  state.enemies[1].wavering = false;
   const result = resolveMove(state,"stand");
   assert.equal(result.state.enemies[0].status,"eliminated");
   assert.equal(result.state.enemies[1].status,"active");
-  assert.equal(result.state.health,85);
+  assert.equal(result.state.health,15);
   assert.ok(result.events.some(event => event.type === "shot" && event.enemyId === "enemy-1"));
   assert.ok(result.events.some(event => event.type === "enemy-fire" && event.enemyId === "enemy-2"));
   assert.ok(result.events.some(event => event.type === "hit" && event.damage === 15 && event.plan === "waiting"));
@@ -85,6 +116,7 @@ test("hidden plans become visible only after that enemy has acted",() => {
   assert.notEqual(state.enemies[0].plan,state.enemies[1].plan);
   assert.notEqual(state.enemies[0].plan,state.enemies[2].plan);
   assert.notEqual(state.enemies[1].plan,state.enemies[2].plan);
+  assert.equal(state.enemies.filter(enemy => enemy.hidden).length,2);
 
   const hiddenEnemy = state.enemies[0];
   hiddenEnemy.plan = "waiting";
@@ -123,6 +155,54 @@ test("seeded enemy plans and move outcomes are reproducible",() => {
   assert.notEqual(pickOne.state.rngState,state.rngState);
 });
 
+test("wavering is seeded, limited by level, and resolves a different actual plan",() => {
+  for (let level=1;level<=5;level++) {
+    const first = createRound({level,seed:`wavering-${level}`});
+    const second = createRound({level,seed:`wavering-${level}`});
+    assert.deepEqual(first,second);
+    const waveringCount = first.enemies.filter(enemy => enemy.wavering).length, configuredCount = CLUTCH_DIFFICULTY_CONFIG.levels[level-1].waveringEnemies;
+    assert.ok(Array.isArray(configuredCount) ? configuredCount.some(option => option.count === waveringCount) : configuredCount === waveringCount);
+    if (level === 1) assert.ok(first.enemies.every(enemy => !enemy.wavering));
+  }
+
+  let changed = 0, trials = 3000;
+  for (let seed=1;seed<=trials;seed++) {
+    const state = createRound({level:2,seed});
+    const wavering = state.enemies.find(enemy => enemy.wavering), shownPlan = wavering.plan;
+    const counter = Object.entries(CLUTCH_DIFFICULTY_CONFIG.moves).find(([,move]) => move.beats === shownPlan)[0];
+    const result = resolveMove(state,counter), switchEvent = result.events.find(event => event.type === "wavering-change" && event.enemyId === wavering.id);
+    if (switchEvent) {
+      changed++;
+      assert.equal(switchEvent.from,shownPlan);
+      assert.notEqual(switchEvent.to,shownPlan);
+      assert.equal(result.events.find(event => event.type === "plan-resolved" && event.enemyId === wavering.id).plan,switchEvent.to);
+      assert.match(describeMoveResult(state,counter,result),/wavering enemy changed its mind.*(?:charging at you|waiting in cover|sneaking round the side)/);
+    }
+    assert.equal(result.events.some(event => event.type === "wavering-change" && event.enemyId !== wavering.id),false,"steady enemies never change their minds");
+  }
+  assert.ok(Math.abs(changed/trials-.3)<.04,`level 2 switch rate ${(changed*100/trials).toFixed(1)}% should be close to 30%`);
+});
+
+test("seeded wavering rates match the configured probabilities on levels 3 to 5",() => {
+  const trials = 3000;
+  let levelThreeOneWaver = 0, levelFourTwoWavers = 0;
+  for (let level=3;level<=5;level++) {
+    let opportunities = 0, changes = 0;
+    for (let seed=1;seed<=trials;seed++) {
+      const state = createRound({level,seed}), wavering = state.enemies.filter(enemy => enemy.wavering).length;
+      if (level===3 && wavering===1) levelThreeOneWaver++;
+      if (level===4 && wavering===2) levelFourTwoWavers++;
+      const result = resolveMove(state,"stand");
+      opportunities += wavering;
+      changes += result.events.filter(event => event.type === "wavering-change").length;
+    }
+    const observed = changes/opportunities, expected = CLUTCH_DIFFICULTY_CONFIG.levels[level-1].waveringChance;
+    assert.ok(Math.abs(observed-expected)<.025,`level ${level} observed ${(observed*100).toFixed(1)}% of ${opportunities} wavering turns; expected ${(expected*100).toFixed(0)}%`);
+  }
+  assert.ok(Math.abs(levelThreeOneWaver/trials-.35)<.03,`level 3 uses one wavering enemy ${(levelThreeOneWaver*100/trials).toFixed(1)}% of rounds`);
+  assert.ok(Math.abs(levelFourTwoWavers/trials-.5)<.03,`level 4 uses two wavering enemies ${(levelFourTwoWavers*100/trials).toFixed(1)}% of rounds`);
+});
+
 test("practice scenarios provide original robot positions without fixed outcomes",() => {
   const scenario = PRACTICE_ROUNDS[0];
   const state = createRound({level:1,seed:"practice-start",scenario});
@@ -152,9 +232,7 @@ test("goal and move feedback explain the objective and actual cause of damage",(
 
 test("turn feedback groups enemies with the same plan and result",() => {
   const state = createRound({level:4,seed:"grouped-feedback"});
-  state.enemies[0].plan = "waiting";
-  state.enemies[1].plan = "waiting";
-  state.enemies[2].plan = "charging";
+  state.enemies.forEach((enemy,index) => { enemy.wavering = false; enemy.plan = index === 2 ? "charging" : "waiting"; });
   const result = resolveMove(state,"stand");
   const feedback = describeMoveResult(state,"stand",result);
 
@@ -227,14 +305,22 @@ test("aggregate lookup keys only enemy count and turns bucket with the ten-case 
   assert.deepEqual(lookupSituationStats(null,situation),{status:"unavailable"});
 });
 
-test("careful choices approach the hardest-level target and expose the unavoidable level-one rate",t => {
+test("seeded careful and random play simulations meet the calibrated level targets",t => {
   const trials = 3000;
-  const wins = [1,5].map(level => {
-    let won = 0;
-    for (let seed=1;seed<=trials;seed++) if (carefulRound(level,seed).state.won) won++;
-    return won/trials;
+  const rates = Array.from({length:5},(_,index) => {
+    const level = index+1;
+    let carefulWins = 0, randomWins = 0;
+    for (let seed=1;seed<=trials;seed++) {
+      if (carefulRound(level,seed).state.won) carefulWins++;
+      if (randomRound(level,seed).state.won) randomWins++;
+    }
+    return {careful:carefulWins/trials,random:randomWins/trials};
   });
-  t.diagnostic(`careful win rates: level 1 ${(wins[0]*100).toFixed(1)}%, level 5 ${(wins[1]*100).toFixed(1)}%`);
-  assert.equal(wins[0],1,"a visible plan with one enemy can always be countered under the specified rules");
-  assert.ok(wins[1] >= .2 && wins[1] <= .3,`level 5 careful win rate should be near one-quarter: ${wins[1]}`);
+  t.diagnostic(`careful: ${rates.map(rate => (rate.careful*100).toFixed(1)+"%").join(", ")}; random: ${rates.map(rate => (rate.random*100).toFixed(1)+"%").join(", ")}`);
+  const targets = [.9,.6,.4,.25,.12];
+  assert.ok(rates[0].careful>=targets[0],"level 1's single visible enemy remains a safe tutorial");
+  for (let index=1;index<rates.length;index++) assert.ok(Math.abs(rates[index].careful-targets[index])<.04,`level ${index+1} careful win rate ${(rates[index].careful*100).toFixed(1)}% should be near ${(targets[index]*100).toFixed(0)}%`);
+  const carefulAverage = rates.reduce((sum,rate) => sum+rate.careful,0)/rates.length;
+  const randomAverage = rates.reduce((sum,rate) => sum+rate.random,0)/rates.length;
+  assert.ok(randomAverage<carefulAverage-.15,`random play average ${(randomAverage*100).toFixed(1)}% should trail careful play ${(carefulAverage*100).toFixed(1)}%`);
 });

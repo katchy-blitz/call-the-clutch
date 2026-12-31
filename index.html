@@ -313,7 +313,7 @@ function clutchActorLayoutBounds(base,identityPoint,identityWidth,identityFontSi
   const name = {left:identityPoint[0]-identityWidth/2-4,right:identityPoint[0]+identityWidth/2+4,top:identityPoint[1]-identityFontSize-4,bottom:identityPoint[1]+identityFontSize*.4+4};
   return [robot,name];
 }
-function clutchPlanBadgeMetrics(text,fontSize,maxWidth,measureText) {
+function clutchPlanBadgeMetrics(text,fontSize,maxWidth,measureText,mayChange=false) {
   const lines = [];
   for (const word of text.split(" ")) {
     const current = lines.length ? `${lines[lines.length-1]} ${word}` : word;
@@ -324,7 +324,8 @@ function clutchPlanBadgeMetrics(text,fontSize,maxWidth,measureText) {
   return {
     lines,
     width:Math.min(maxWidth,Math.max(72,Math.max(...lines.map(measureText))+22)),
-    height:lines.length*fontSize*1.15+14
+    markerFontSize:Math.max(8,Math.min(11,fontSize*.62)),
+    height:lines.length*fontSize*1.15+14+(mayChange?Math.max(8,Math.min(11,fontSize*.62))+4:0)
   };
 }
 function clutchFindPlanBadge(anchor,width,height,occupied,canvasWidth,canvasHeight) {
@@ -380,10 +381,10 @@ function roundBox(x,y,w,h,r,fill,stroke,lw=.16) {
   g.fillStyle = fill; g.fill();
   if (stroke) { g.lineWidth = lw; g.strokeStyle = stroke; g.stroke(); }
 }
-function drawPlanBadge(text,base,color,occupied=[],placement=null,maxWidth=Math.max(72,Math.min(W<640?150:260,W-20))) {
+function drawPlanBadge(text,base,color,occupied=[],placement=null,maxWidth=Math.max(72,Math.min(W<640?150:260,W-20)),mayChange=false) {
   const point = [base[0],base[1]-30*base[2]], fontSize = clutchPlanFontSize(W,H);
   g.save(); g.font = `700 ${fontSize}px "Chakra Petch",system-ui`;
-  const {lines,width,height} = clutchPlanBadgeMetrics(text,fontSize,maxWidth,value => g.measureText(value).width);
+  const {lines,width,height,markerFontSize} = clutchPlanBadgeMetrics(text,fontSize,maxWidth,value => g.measureText(value).width,mayChange);
   const bounds = placement || clutchFindPlanBadge(point,width,height,occupied,W,H);
   if (!bounds) { g.restore(); return null; }
   occupied.push(bounds);
@@ -397,6 +398,10 @@ function drawPlanBadge(text,base,color,occupied=[],placement=null,maxWidth=Math.
     const y = bounds.top+7+fontSize*.575+index*fontSize*1.15;
     g.strokeText(lineText,bounds.left+width/2,y); g.fillText(lineText,bounds.left+width/2,y);
   });
+  if (mayChange) {
+    g.font = `700 ${markerFontSize}px "Chakra Petch",system-ui`; g.fillStyle = "#ffd95b";
+    g.fillText("↯ MAY CHANGE",bounds.left+width/2,bounds.bottom-markerFontSize*.65);
+  }
   g.restore();
   return bounds;
 }
@@ -598,12 +603,12 @@ function drawClutchArena(now,state=clutchState,animationState=clutchAnimation,an
     const resolved = events.find(event => event.type === "plan-resolved" && event.enemyId === enemy.id);
     const keptPlan = planOverrides && planOverrides[enemy.id];
     if (actor.status !== "active" && !resolved && !keptPlan) continue;
-    const plan = clutchDisplayedPlan(enemy,events,planOverrides), text = clutchPlanBadgeText(plan);
+    const plan = clutchDisplayedPlan(enemy,events,planOverrides), text = clutchPlanBadgeText(plan), mayChange = enemy.wavering && !state.complete && !resolved && !keptPlan;
     const enemyIndex = state.enemies.findIndex(item => item.id === enemy.id);
     const maxWidth = W<=640 ? Math.max(72,phoneSlotWidth-4) : Math.max(72,Math.min(260,W-20));
-    const metrics = clutchPlanBadgeMetrics(text,fontSize,maxWidth,value => g.measureText(value).width);
+    const metrics = clutchPlanBadgeMetrics(text,fontSize,maxWidth,value => g.measureText(value).width,mayChange);
     const slot = W<=640 ? {left:layoutInset+enemyIndex*(phoneSlotWidth+phoneGap),right:layoutInset+(enemyIndex+1)*phoneSlotWidth+enemyIndex*phoneGap} : null;
-    badgeRequests.push({enemyId:enemy.id,text,maxWidth,slot,...metrics});
+    badgeRequests.push({enemyId:enemy.id,text,maxWidth,slot,mayChange,...metrics});
   }
   const maxBadgeHeight = Math.max(0,...badgeRequests.map(request => request.height));
   let bases = clutchDisplayBases(actors,W,H,P,maxBadgeHeight,layoutInset);
@@ -662,7 +667,12 @@ function drawClutchArena(now,state=clutchState,animationState=clutchAnimation,an
     const identityPoint = [base[0],base[1]+8*base[2]], identityFontSize = Math.max(11,base[2]*(actor.me?3.2:2.8));
     label(identity,identityPoint,color,identityFontSize);
   }
-  if (badgePlacements) badgeLayouts.forEach((badge,index) => drawPlanBadge(badge.text,baseById.get(badge.enemyId),"#ff9aaa",badgeObstacles,badgePlacements[index],badge.maxWidth));
+  if (badgePlacements) badgeLayouts.forEach((badge,index) => {
+    g.save();
+    if (badge.mayChange && !calm) g.globalAlpha = .45+.55*(.5+.5*Math.sin(now*.012));
+    drawPlanBadge(badge.text,baseById.get(badge.enemyId),"#ff9aaa",badgeObstacles,badgePlacements[index],badge.maxWidth,badge.mayChange);
+    g.restore();
+  });
   if (animation) {
     for (const event of events) {
       if (event.type === "shot" && progress < .36 && muzzles.hero) {
@@ -761,6 +771,7 @@ function showClutchIntro(onStart) {
     <h2 id="clutch-intro-title">Your first round</h2>
     <p>You are the gold robot, last one left on your team. Knock out every red enemy before <b>Turns left</b> reaches zero.</p>
     <p>Read the plan over each enemy. Choose one move; it counters every enemy with that plan.</p>
+    <p>Flickering enemies may change their mind.</p>
     <table class="counter-table"><thead><tr><th>Move</th><th>Beats · ${damage.beaten}</th><th>Neutral · ${damage.neutral}</th><th>Loses · ${damage.losing}</th></tr></thead><tbody>
       ${counterRows}
     </tbody></table>
@@ -890,14 +901,15 @@ function beginClutchDecision() {
 function renderClutchDecision() {
   const state = clutchState, legal = clutchEngine.getLegalMoves(state);
   const practice = clutchPracticeActive && state.moment === 0;
+  const showCounterHints = practice || state.level !== 1;
   const active = state.enemies.filter(enemy => enemy.status === "active").length;
-  const suggested = clutchLevel <= 2 ? clutchEngine.getSuggestedMove(state) : null;
+  const suggested = showCounterHints && clutchLevel <= 2 ? clutchEngine.getSuggestedMove(state) : null;
   top_.innerHTML = `<p class="clutch-goal">${clutchEngine.getGoal(state)}</p>${clutchMeta()}<h2>${practice ? "Practice turn" : "Choose your move"}</h2><p>${practice ? "Try any move. Nothing is lost." : `Read the plan above each of the ${active} living ${active === 1 ? "enemy" : "enemies"}.`}</p>`;
   bottom.innerHTML = `<div class="clutch-panel">${clutchMeters()}
     ${practice ? `<p class="clutch-note">UNTIMED PRACTICE</p>` : `<div class="timer clutch-clock" id="clutch-decision-timer"><div><i style="width:100%"></i></div><span>${state.decisionSeconds}s</span></div>`}
     <div class="move-grid">${legal.map(move => {
       const info = clutchMoveInfo[move], isSuggested = move === suggested;
-      return `<button class="move-choice${isSuggested ? " suggested" : ""}" data-move="${move}" ${clutchTutorialStep >= 0 ? "disabled" : ""} aria-label="${info.label}: ${info.description}; ${info.chip}"><strong>${info.label}</strong>${isSuggested ? `<span class="good-choice">Good choice</span>` : ""}<small>${info.description}</small><span class="beats-chip">${info.chip}</span></button>`;
+      return `<button class="move-choice${isSuggested ? " suggested" : ""}" data-move="${move}" ${clutchTutorialStep >= 0 ? "disabled" : ""} aria-label="${info.label}: ${info.description}${showCounterHints ? `; ${info.chip}` : ""}"><strong>${info.label}</strong>${isSuggested ? `<span class="good-choice">Good choice</span>` : ""}<small>${info.description}</small>${showCounterHints ? `<span class="beats-chip">${info.chip}</span>` : ""}</button>`;
     }).join("")}</div>${clutchFeedback ? `<p class="clutch-note" role="status">${clutchFeedback}</p>` : ""}${practice ? "" : `<p class="clutch-note">No choice by zero? Stand and shoot plays automatically.</p>`}</div>`;
   bottom.querySelectorAll("[data-move]").forEach(button => button.onclick = () => chooseClutchMove(button.dataset.move));
 }
@@ -1106,10 +1118,11 @@ function renderBoothClutch(data) {
   const progress = voting ? Math.max(0,Math.min(100,data.secondsLeft/data.durationSeconds*100)) : 0;
   const note = tutorial ? "Use Next to explore each part, or skip the tour." : practice ? "Try any move on a phone. Nothing is lost; the vote stays open until the host plays it." : voting ? "Scan to choose one of the three counters before time runs out." : data.phase === "animation" ? "Move is resolving on the big screen." : finished ? "Level complete. Continue when you are ready." : "Booth run complete.";
   const screenChoices = clutchEngine.getLegalMoves(state);
-  const suggested = voting && data.roundNumber <= 2 ? clutchEngine.getSuggestedMove(state) : null;
+  const showCounterHints = !voting || data.roundNumber !== 1;
+  const suggested = voting && showCounterHints && data.roundNumber <= 2 ? clutchEngine.getSuggestedMove(state) : null;
   const moveChoices = tutorial || voting || practice ? `<p class="dim">${tutorial ? "Moves you can make" : "Legal moves"}</p><div class="move-grid">${screenChoices.map(move => {
     const info = clutchMoveInfo[move], isSuggested = move === suggested;
-    return `<button class="move-choice${isSuggested ? " suggested" : ""}" disabled><strong>${info.label}</strong>${isSuggested ? `<span class="good-choice">Good choice</span>` : ""}<small>${info.description}</small><span class="beats-chip">${info.chip}</span></button>`;
+    return `<button class="move-choice${isSuggested ? " suggested" : ""}" disabled><strong>${info.label}</strong>${isSuggested ? `<span class="good-choice">Good choice</span>` : ""}<small>${info.description}</small>${showCounterHints ? `<span class="beats-chip">${info.chip}</span>` : ""}</button>`;
   }).join("")}</div>` : "";
   bottom.innerHTML = `<div class="booth-panel"><img src="${data.qrCode}" alt="Scan to vote on moves in room ${data.roomCode}"><div class="booth-info">${clutchMeters(state)}
     <p class="dim">BE THE CLUTCH · ${tutorial ? "QUICK TOUR" : "MOVE VOTING"}</p><p class="booth-code">${data.roomCode}</p>

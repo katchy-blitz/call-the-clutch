@@ -81,12 +81,13 @@
         currentMode = "clutch"; currentRoundNumber = data.roundNumber; currentMomentNumber = data.momentNumber;
         title.textContent = "Be the Clutch"; prompt.textContent = data.phase === "tutorial" ? "Quick tour on the big screen" : data.phase === "practice" ? "Try any move. Nothing is lost." : "Choose the gold robot's move";
         const legal = data.phase === "voting" || data.phase === "practice" ? data.availableChoices || [] : [];
-        const signature = legal.join("|");
+        const showCounterHints = data.phase !== "voting" || data.roundNumber !== 1;
+        const signature = `${legal.join("|")}:${showCounterHints}`;
         if (calls.dataset.mode !== "clutch" || calls.dataset.choices !== signature) {
           calls.dataset.mode = "clutch"; calls.dataset.choices = signature;
           calls.innerHTML = legal.map(choice => {
             const info = moveNames[choice] || [choice,"Choose this move","" ];
-            return `<button class="move-vote" type="button" data-choice="${choice}"><strong>${info[0]}</strong><small>${info[1]}</small><span class="beats-chip">${info[2]}</span></button>`;
+            return `<button class="move-vote" type="button" data-choice="${choice}"><strong>${info[0]}</strong><small>${info[1]}</small>${showCounterHints ? `<span class="beats-chip">${info[2]}</span>` : ""}</button>`;
           }).join("");
           buttons = Array.from(calls.querySelectorAll("button"));
           buttons.forEach(button => button.onclick = () => vote(button.dataset.choice));
