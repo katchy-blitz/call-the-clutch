@@ -8,6 +8,7 @@ const clutchEngine = require("./clutch-engine");
 const html = fs.readFileSync(path.join(__dirname,"index.html"),"utf8");
 const inlineScript = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const phoneHtml = fs.readFileSync(path.join(__dirname,"phone.html"),"utf8");
+const phoneScript = phoneHtml.match(/<script>([\s\S]*?)<\/script>/)[1];
 
 function functionSlice(start,end) {
   const startAt = inlineScript.indexOf(start);
@@ -15,6 +16,14 @@ function functionSlice(start,end) {
   assert.notEqual(startAt,-1,`missing ${start}`);
   assert.notEqual(endAt,-1,`missing ${end}`);
   return inlineScript.slice(startAt,endAt);
+}
+
+function phoneFunctionSlice(start,end) {
+  const startAt = phoneScript.indexOf(start);
+  const endAt = phoneScript.indexOf(end,startAt);
+  assert.notEqual(startAt,-1,`missing phone ${start}`);
+  assert.notEqual(endAt,-1,`missing phone ${end}`);
+  return phoneScript.slice(startAt,endAt);
 }
 
 function makeSoloTutorialHarness(step,{practice=false,level=1}={}) {
@@ -185,17 +194,29 @@ test("solo clutch shows exactly three concise counter buttons",() => {
   assert.doesNotMatch(harness.markup.slice(harness.markup.indexOf(`<div class="move-grid">`)),/\d/);
 });
 
-test("level-one counter hints and highlights disappear after practice",() => {
+test("counter hints appear only on levels one and two while move text remains clear",() => {
   const duringPractice = makeSoloTutorialHarness(-1,{practice:true});
   assert.match(duringPractice.markup,/Beats Charging/);
+  for (const level of [1,2]) {
+    const markup = makeSoloTutorialHarness(-1,{level}).markup;
+    assert.match(markup,/Beats Charging/);
+    assert.match(markup,/Beats Waiting/);
+    assert.match(markup,/Beats Sneaking/);
+    assert.match(markup,/aria-label="[^"]*Beats/);
+  }
   const afterPractice = makeSoloTutorialHarness(-1);
-  const moveButtons = afterPractice.markup.slice(afterPractice.markup.indexOf(`<div class="move-grid">`));
-  assert.doesNotMatch(moveButtons,/beats-chip|Good choice|suggested|Beats Charging|Beats Waiting|Beats Sneaking/i);
-  assert.doesNotMatch(moveButtons,/aria-label="[^"]*Beats/);
-  assert.match(afterPractice.markup,/<small>Hold your ground and fire\.<\/small>/);
+  const levelOneButtons = afterPractice.markup.slice(afterPractice.markup.indexOf(`<div class="move-grid">`));
+  assert.doesNotMatch(levelOneButtons,/Good choice|suggested/i,"level-one counter suggestions stay suppressed after practice");
+  for (const level of [3,4,5]) {
+    const markup = makeSoloTutorialHarness(-1,{level}).markup;
+    const moveButtons = markup.slice(markup.indexOf(`<div class="move-grid">`));
+    assert.doesNotMatch(moveButtons,/beats-chip|Beats Charging|Beats Waiting|Beats Sneaking/i,`level ${level} buttons do not reveal counters`);
+    assert.doesNotMatch(moveButtons,/aria-label="[^"]*Beats/);
+    assert.match(moveButtons,/<small>Hold your ground and fire\.<\/small>/);
+  }
 });
 
-test("booth screen and phone remove level-one counter hints after practice without changing votes",() => {
+test("booth screen and phone show counter hints only through level two without changing votes",() => {
   const context = {
     clutchEngine,clutchMoveInfo:Object.fromEntries(Object.keys(clutchEngine.CLUTCH_DIFFICULTY_CONFIG.moves).map(move => [move,clutchEngine.getMoveInfo(move)])),
     booth:{clutchFeedback:"",clutchRunResults:{}},clutchTutorialContext:"solo",clutchRunResults:{},
@@ -209,17 +230,39 @@ test("booth screen and phone remove level-one counter hints after practice witho
   vm.createContext(context);
   vm.runInContext(functionSlice("function boothClutchMeta(","async function finishBoothTutorial("),context);
   vm.runInContext(functionSlice("function renderBoothClutch(","async function finishBoothTutorial("),context);
-  const common = {state:clutchEngine.createRound({level:1,seed:313}),roomCode:"A1B2",roundNumber:1,momentNumber:1,qrCode:"qr",voteCounts:{stand:2},voteCount:2,secondsLeft:8,durationSeconds:12};
-  context.renderBoothClutch({...common,phase:"practice"});
+  const common = {roomCode:"A1B2",momentNumber:1,qrCode:"qr",voteCounts:{stand:2},voteCount:2,secondsLeft:8,durationSeconds:12};
+  context.renderBoothClutch({...common,state:clutchEngine.createRound({level:1,seed:313}),roundNumber:1,phase:"practice"});
   assert.match(context.bottom.innerHTML,/Beats Charging/);
-  context.renderBoothClutch({...common,phase:"voting"});
-  assert.doesNotMatch(context.bottom.innerHTML,/beats-chip|Good choice|Beats Charging|Beats Waiting|Beats Sneaking/i);
+  for (const level of [1,2,3,4,5]) {
+    context.renderBoothClutch({...common,state:clutchEngine.createRound({level,seed:313}),roundNumber:level,phase:"voting"});
+    if (level <= 2) assert.match(context.bottom.innerHTML,/Beats Charging/);
+    else assert.doesNotMatch(context.bottom.innerHTML,/beats-chip|Beats Charging|Beats Waiting|Beats Sneaking/i,`level ${level} booth buttons do not reveal counters`);
+  }
   assert.match(context.bottom.innerHTML,/src="qr"/);
   assert.match(context.bottom.innerHTML,/Stand and shoot/);
-  assert.match(phoneHtml,/const signature = `\$\{legal\.join\("\|"\)\}:\$\{showCounterHints\}`/);
+  assert.match(phoneHtml,/const showCounterHints = data\.phase !== "voting" \|\| data\.roundNumber <= 2/);
   assert.match(phoneHtml,/showCounterHints \? `<span class="beats-chip">\$\{info\[2\]\}<\/span>` : ""/);
   assert.match(phoneHtml,/data-choice="\$\{choice\}"/);
   assert.match(phoneHtml,/vote\(button\.dataset\.choice\)/);
+
+  const calls = {dataset:{},innerHTML:"",querySelectorAll:() => []};
+  const phoneContext = {
+    currentMode:"classic",currentRoundNumber:0,currentMomentNumber:0,buttons:[],
+    title:{textContent:""},prompt:{textContent:""},roundLabel:{textContent:""},calls,
+    moveNames:Object.fromEntries(Object.keys(clutchEngine.CLUTCH_DIFFICULTY_CONFIG.moves).map(move => {
+      const info = clutchEngine.getMoveInfo(move);
+      return [move,[info.label,info.description,info.chip]];
+    })),
+    vote() {},
+  };
+  vm.createContext(phoneContext);
+  vm.runInContext(phoneFunctionSlice("function updateMode(data)","function personalMoveStatus("),phoneContext);
+  for (const level of [1,2,3,4,5]) {
+    phoneContext.updateMode({mode:"clutch",roundNumber:level,momentNumber:1,phase:"voting",availableChoices:["stand","flank","duck"]});
+    assert.equal(/class="beats-chip"/.test(calls.innerHTML),level<=2,`phone level ${level} counter chips`);
+    assert.match(calls.innerHTML,/data-choice="stand"/);
+    assert.match(calls.innerHTML,/Stand and shoot/);
+  }
 });
 
 test("clutch canvas scales up robots and draws plan, shot, hit and reduced-motion effects",() => {

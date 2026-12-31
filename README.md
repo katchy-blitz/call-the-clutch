@@ -14,6 +14,8 @@ In Be the Clutch, watch the plans above the living red robots and choose one mov
 - **Go round the side** beats **Waiting**.
 - **Duck and counter** beats **Sneaking**.
 
+From level 2, flickering enemies may change their mind after you choose.
+
 Knock out every enemy before you run out of turns. A move that does not beat an enemy's plan leaves you open to that enemy's attack.
 
 ## Run locally

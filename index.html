@@ -901,9 +901,9 @@ function beginClutchDecision() {
 function renderClutchDecision() {
   const state = clutchState, legal = clutchEngine.getLegalMoves(state);
   const practice = clutchPracticeActive && state.moment === 0;
-  const showCounterHints = practice || state.level !== 1;
+  const showCounterHints = state.level <= 2;
   const active = state.enemies.filter(enemy => enemy.status === "active").length;
-  const suggested = showCounterHints && clutchLevel <= 2 ? clutchEngine.getSuggestedMove(state) : null;
+  const suggested = (practice || state.level !== 1) && clutchLevel <= 2 ? clutchEngine.getSuggestedMove(state) : null;
   top_.innerHTML = `<p class="clutch-goal">${clutchEngine.getGoal(state)}</p>${clutchMeta()}<h2>${practice ? "Practice turn" : "Choose your move"}</h2><p>${practice ? "Try any move. Nothing is lost." : `Read the plan above each of the ${active} living ${active === 1 ? "enemy" : "enemies"}.`}</p>`;
   bottom.innerHTML = `<div class="clutch-panel">${clutchMeters()}
     ${practice ? `<p class="clutch-note">UNTIMED PRACTICE</p>` : `<div class="timer clutch-clock" id="clutch-decision-timer"><div><i style="width:100%"></i></div><span>${state.decisionSeconds}s</span></div>`}
@@ -1118,8 +1118,8 @@ function renderBoothClutch(data) {
   const progress = voting ? Math.max(0,Math.min(100,data.secondsLeft/data.durationSeconds*100)) : 0;
   const note = tutorial ? "Use Next to explore each part, or skip the tour." : practice ? "Try any move on a phone. Nothing is lost; the vote stays open until the host plays it." : voting ? "Scan to choose one of the three counters before time runs out." : data.phase === "animation" ? "Move is resolving on the big screen." : finished ? "Level complete. Continue when you are ready." : "Booth run complete.";
   const screenChoices = clutchEngine.getLegalMoves(state);
-  const showCounterHints = !voting || data.roundNumber !== 1;
-  const suggested = voting && showCounterHints && data.roundNumber <= 2 ? clutchEngine.getSuggestedMove(state) : null;
+  const showCounterHints = !voting || data.roundNumber <= 2;
+  const suggested = voting && data.roundNumber === 2 ? clutchEngine.getSuggestedMove(state) : null;
   const moveChoices = tutorial || voting || practice ? `<p class="dim">${tutorial ? "Moves you can make" : "Legal moves"}</p><div class="move-grid">${screenChoices.map(move => {
     const info = clutchMoveInfo[move], isSuggested = move === suggested;
     return `<button class="move-choice${isSuggested ? " suggested" : ""}" disabled><strong>${info.label}</strong>${isSuggested ? `<span class="good-choice">Good choice</span>` : ""}<small>${info.description}</small>${showCounterHints ? `<span class="beats-chip">${info.chip}</span>` : ""}</button>`;

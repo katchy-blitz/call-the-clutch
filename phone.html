@@ -81,7 +81,7 @@
         currentMode = "clutch"; currentRoundNumber = data.roundNumber; currentMomentNumber = data.momentNumber;
         title.textContent = "Be the Clutch"; prompt.textContent = data.phase === "tutorial" ? "Quick tour on the big screen" : data.phase === "practice" ? "Try any move. Nothing is lost." : "Choose the gold robot's move";
         const legal = data.phase === "voting" || data.phase === "practice" ? data.availableChoices || [] : [];
-        const showCounterHints = data.phase !== "voting" || data.roundNumber !== 1;
+        const showCounterHints = data.phase !== "voting" || data.roundNumber <= 2;
         const signature = `${legal.join("|")}:${showCounterHints}`;
         if (calls.dataset.mode !== "clutch" || calls.dataset.choices !== signature) {
           calls.dataset.mode = "clutch"; calls.dataset.choices = signature;

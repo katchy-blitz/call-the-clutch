@@ -27,7 +27,9 @@ You are the gold robot. One to three red enemy robots each show a plan above the
 | Go round the side | Waiting in cover        | Sneaking round the side | Charging at you         |
 | Duck and counter  | Sneaking round the side | Charging at you         | Waiting in cover        |
 
-A plan your move beats is knocked out. An even match costs you 15 Health. A losing match costs you 30. There are five levels. Later levels add more enemies, fewer turns, shorter decision timers and hidden plans.
+A plan your move beats is knocked out. An even match costs you 15 Health. A losing match costs you 30. Across the five levels there are 1, 2, 2, 3 and 3 enemies, 5, 4, 3, 3 and 2 turns, and 12, 10, 8, 7 and 6 seconds per decision.
+
+Starting at level 2, some enemies are wavering: their plan label flickers and shows a “MAY CHANGE” marker. After the player chooses, each wavering enemy may switch to one of the other plans before the turn resolves, so the player has to judge that risk. The chance is 30% on level 2, 45% on level 3, 55% on level 4 and 65% on level 5. One enemy wavers on level 2; level 3 has one wavering enemy in 35% of rounds and two in 65%; level 4 has two in 50% and three in 50%; all three enemies waver on level 5. Levels 4 and 5 also hide some plans until that enemy has acted. From level 3, move buttons no longer show which plan they beat; the full counter table remains on the rules card.
 
 Points come from a win bonus, remaining Health, remaining Turns and a streak bonus. A lost round pays only a small consolation amount, so winning is clearly worth more.
 
@@ -56,9 +58,9 @@ Votes are anonymous and one per device, which suits a casual booth game. It does
 
 ## One engine for every mode
 
-The rules live in one shared, deterministic engine (`clutch-engine.js`). Solo play, the server and the tests all use it. A seeded random generator makes rounds reproducible, so a result can be replayed and tested. Difficulty comes from the number of enemies, the turn limit, the damage values, hidden plans, decision timers and the pattern of plans, never from changing the rules.
+The rules live in one shared, deterministic engine (`clutch-engine.js`). Solo play, the server and the tests all use it. A seeded random generator makes rounds reproducible, so a result can be replayed and tested; wavering switches use that same generator. Difficulty comes from the number of enemies, the turn limit, the damage values, hidden plans, decision timers and the pattern of plans, never from changing the rules.
 
-Level targets for a careful player were set at roughly 95%, 70%, 55%, 40% and 25% wins on levels 1 to 5, and automated tests check the rules and the server (More than 50 automated tests).
+In a test simulation of 3,000 seeded rounds per level, a careful player who counters the most common visible plan each turn (with seeded tie-breaks and no guesses about hidden plans) wins 100.0%, 61.6%, 40.4%, 25.5% and 12.9% of rounds on levels 1 to 5. The test suite checks the rules and server (more than 50 tests).
 
 ## How the pro statistics were made
 
