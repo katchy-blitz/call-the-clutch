@@ -3,6 +3,9 @@
 Call the Clutch is a browser-based esports booth game where you control a gold robot against one to three red enemies and try to knock them out before turns run out. Play solo, let a crowd choose moves from phones in Booth vs You, or try the original replay-guessing game; booth rooms and votes are held in server memory.
 
 ## Documentation
+
+- [Live demo](https://call-the-clutch.onrender.com)
+
 - [Methodology](METHODOLOGY.md): the problem, the design, how voting works and how the pro statistics were made
 - [AI workflow](AI_SHOWCASE.md): how the game was built with WebStorm and Junie
 

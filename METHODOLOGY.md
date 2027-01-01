@@ -2,7 +2,7 @@
 
 Call the Clutch is a mini game for esports event booths. This document explains the problem it addresses, how it works, and how its numbers were made.
 
-**Live demo:** DEMO_URL_HERE
+**Live demo:** https://call-the-clutch.onrender.com
 
 **Source:** https://github.com/katchy-blitz/call-the-clutch
 
