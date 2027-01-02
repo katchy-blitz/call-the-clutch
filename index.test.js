@@ -10,6 +10,11 @@ const inlineScript = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const phoneHtml = fs.readFileSync(path.join(__dirname,"phone.html"),"utf8");
 const phoneScript = phoneHtml.match(/<script>([\s\S]*?)<\/script>/)[1];
 
+test("main and phone pages include an SVG favicon",() => {
+  assert.match(html,/<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/);
+  assert.match(phoneHtml,/<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/);
+});
+
 function functionSlice(start,end) {
   const startAt = inlineScript.indexOf(start);
   const endAt = inlineScript.indexOf(end,startAt);
