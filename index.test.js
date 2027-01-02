@@ -24,18 +24,21 @@ function makeAmbienceHarness(protocol="https:") {
   class MockNode {
     constructor(kind) {
       this.kind = kind; this.connections = []; this.gain = new MockParam(); this.frequency = new MockParam();
-      this.detune = new MockParam(); this.stops = 0; this.starts = 0; this.disconnected = false;
+      this.detune = new MockParam(); this.Q = new MockParam(); this.threshold = new MockParam(); this.knee = new MockParam();
+      this.ratio = new MockParam(); this.attack = new MockParam(); this.release = new MockParam();
+      this.stops = 0; this.starts = 0; this.startTimes = []; this.stopTimes = []; this.disconnected = false;
     }
     connect(target) { this.connections.push(target); return target; }
     disconnect() { this.disconnected = true; }
-    start() { this.starts++; }
-    stop() { this.stops++; }
+    start(time) { this.starts++; this.startTimes.push(time); }
+    stop(time) { this.stops++; this.stopTimes.push(time); }
   }
   class MockAudioContext {
     constructor() { this.state = "suspended"; this.sampleRate = 8000; this.currentTime = 10; this.destination = {}; this.nodes = []; this.resumeCount = 0; contexts.push(this); }
     createGain() { return this.addNode("gain"); }
     createOscillator() { return this.addNode("oscillator"); }
     createBiquadFilter() { return this.addNode("filter"); }
+    createDynamicsCompressor() { return this.addNode("compressor"); }
     createBufferSource() { return this.addNode("buffer-source"); }
     createBuffer(channels,length) {
       const channel = new Float32Array(length);
@@ -64,6 +67,12 @@ function makeAmbienceHarness(protocol="https:") {
       const entry = [...timers.entries()].find(([,timer]) => timer.delay === delay);
       assert.ok(entry,`expected a timer after ${delay}ms`);
       timers.delete(entry[0]); entry[1].callback();
+    },
+    advance(seconds) {
+      const context = contexts[0];
+      assert.ok(context,"expected an audio context before advancing the scheduler");
+      context.currentTime += seconds;
+      this.runTimer(25);
     }
   };
 }
@@ -103,7 +112,7 @@ test("generated home ambience fades out on mode entry and restarts on return",()
   harness.contexts[0].currentTime = 11;
   harness.context.leaveHomeScreen();
   assert.equal(harness.ambience(),null);
-  assert.ok(firstMaster.gain.events.some(event => event[0] === "set" && event[1] === .25 && event[2] === 11),"fade-out begins from the scheduled master level");
+  assert.ok(firstMaster.gain.events.some(event => event[0] === "set" && event[1] === .8 && event[2] === 11),"fade-out begins from the scheduled master level");
   assert.ok(firstMaster.gain.events.some(event => event[0] === "linear" && event[1] === 0 && event[2] === 11.8),"mode entry ramps the ambience to silence over 0.8 seconds");
   harness.runTimer(800);
   assert.equal(first.nodes.size,0,"the faded graph is disconnected");
@@ -112,6 +121,26 @@ test("generated home ambience fades out on mode entry and restarts on return",()
   assert.ok(harness.ambience(),"returning home starts a fresh ambience graph");
   assert.equal(harness.overlay.hidden,true,"the one-time title overlay does not return");
   assert.notEqual(harness.ambience().master,firstMaster);
+});
+
+test("home battle theme is compressed, loud, and schedules its generated drum and brass loop to AudioContext time",() => {
+  const harness = makeAmbienceHarness();
+  harness.context.enterHomeScreen(); harness.overlay.onclick();
+  const instance = harness.ambience(), context = harness.contexts[0];
+  assert.ok(instance.master.gain.events.some(event => event[0] === "linear" && event[1] >= .6),"master gain reaches at least 0.6");
+  assert.equal(instance.compressor.threshold.value,-18);
+  assert.equal(instance.compressor.ratio.value,4);
+  assert.ok(instance.master.connections.includes(instance.compressor));
+  assert.ok(instance.compressor.connections.includes(context.destination));
+  assert.equal(instance.stepSeconds,.125,"120 BPM sixteenth notes stay on the audio clock");
+  assert.equal(instance.loopSteps,128,"the sequence spans eight bars of 4/4");
+  assert.ok(context.nodes.some(node => node.kind === "oscillator" && node.frequency.events.some(event => event[0] === "set" && event[1] === 180) && node.frequency.events.some(event => event[0] === "exponential" && event[1] === 70)),"the opening war-drum hit drops from 180 Hz to 70 Hz");
+  assert.ok(context.nodes.some(node => node.kind === "filter" && node.frequency.events.some(event => event[0] === "set" && event[1] === 600) && node.frequency.events.some(event => event[0] === "exponential" && event[1] === 2500)),"brass notes open their low-pass filter into the midrange");
+  assert.ok(context.nodes.some(node => node.kind === "oscillator" && node.type === "sawtooth" && node.startTimes.includes(10.05)),"the generated brass motif starts on the first scheduled beat");
+  harness.advance(.32);
+  assert.ok(context.nodes.some(node => node.kind === "filter" && node.type === "highpass" && node.frequency.events.some(event => event[0] === "set" && event[1] === 1750 && event[2] === 10.3)),"the off-beat snare is scheduled at its exact AudioContext timestamp");
+  harness.advance(14.9);
+  assert.ok(context.nodes.some(node => node.kind === "filter" && node.type === "highpass" && node.frequency.events.some(event => event[0] === "set" && event[1] === 1750 && event[2] > 25)),"the final-bar snare roll is scheduled into the loop restart");
 });
 
 test("home Sound control immediately silences generated ambience and only restarts it at home",() => {

@@ -252,57 +252,106 @@ function disposeHomeAmbience(instance) {
   instance.nodes.forEach(node => { try { node.disconnect(); } catch (e) {} });
   instance.sources.clear(); instance.nodes.clear();
 }
-function playAmbientNoise(instance,duration,filterType,cutoff,volume) {
-  const now = ac.currentTime, source = keepAmbientNode(instance,ac.createBufferSource());
+function playAmbientNoiseAt(instance,duration,filterType,cutoff,volume,at,q=1) {
+  const source = keepAmbientNode(instance,ac.createBufferSource());
   const filter = keepAmbientNode(instance,ac.createBiquadFilter()), envelope = keepAmbientNode(instance,ac.createGain());
   const group = [source,filter,envelope];
   source.buffer = instance.noise;
-  filter.type = filterType; filter.frequency.setValueAtTime(cutoff,now);
-  envelope.gain.setValueAtTime(volume,now); envelope.gain.exponentialRampToValueAtTime(.001,now+duration);
-  source.connect(filter).connect(envelope).connect(instance.master);
-  instance.sources.add(source);
+  filter.type = filterType; filter.frequency.setValueAtTime(cutoff,at); filter.Q.setValueAtTime(q,at);
+  envelope.gain.setValueAtTime(volume,at); envelope.gain.exponentialRampToValueAtTime(.001,at+duration);
+  source.connect(filter).connect(envelope).connect(instance.master); instance.sources.add(source);
   source.onended = () => disconnectAmbientGroup(instance,group);
-  source.start(now); source.stop(now+duration);
+  source.start(at); source.stop(at+duration);
 }
-function playAmbientKick(instance,strength=1) {
-  const now = ac.currentTime, source = keepAmbientNode(instance,ac.createOscillator()), envelope = keepAmbientNode(instance,ac.createGain());
+function playAmbientKick(instance,strength,at) {
+  const source = keepAmbientNode(instance,ac.createOscillator()), envelope = keepAmbientNode(instance,ac.createGain());
   const group = [source,envelope];
-  source.type = "sine"; source.frequency.setValueAtTime(76,now); source.frequency.exponentialRampToValueAtTime(42,now+.17);
-  envelope.gain.setValueAtTime(.2*strength,now); envelope.gain.exponentialRampToValueAtTime(.001,now+.19);
+  source.type = "sine"; source.frequency.setValueAtTime(180,at); source.frequency.exponentialRampToValueAtTime(70,at+.12);
+  envelope.gain.setValueAtTime(.001,at); envelope.gain.exponentialRampToValueAtTime(.46*strength,at+.008);
+  envelope.gain.exponentialRampToValueAtTime(.001,at+.24);
   source.connect(envelope).connect(instance.master); instance.sources.add(source);
   source.onended = () => disconnectAmbientGroup(instance,group);
-  source.start(now); source.stop(now+.2);
-  playAmbientNoise(instance,.045,"lowpass",210,.045*strength);
+  source.start(at); source.stop(at+.25);
+  playAmbientNoiseAt(instance,.075,"bandpass",145,.20*strength,at,.8);
+}
+function playAmbientSnare(instance,strength,at) {
+  playAmbientNoiseAt(instance,.11,"highpass",1750,.16*strength,at,.7);
+  playAmbientNoiseAt(instance,.025,"highpass",3600,.045*strength,at,.6);
+}
+function playAmbientBrass(instance,frequency,duration,volume,at) {
+  const filter = keepAmbientNode(instance,ac.createBiquadFilter()), envelope = keepAmbientNode(instance,ac.createGain());
+  const first = keepAmbientNode(instance,ac.createOscillator()), second = keepAmbientNode(instance,ac.createOscillator());
+  const release = Math.min(.16,duration*.28), group = [filter,envelope,first,second];
+  filter.type = "lowpass"; filter.frequency.setValueAtTime(600,at);
+  filter.frequency.exponentialRampToValueAtTime(2500,at+.06);
+  filter.frequency.exponentialRampToValueAtTime(1650,at+.24);
+  envelope.gain.setValueAtTime(.001,at); envelope.gain.exponentialRampToValueAtTime(volume,at+.045);
+  envelope.gain.setValueAtTime(volume,at+duration-release);
+  envelope.gain.exponentialRampToValueAtTime(.001,at+duration);
+  first.type = "sawtooth"; second.type = "sawtooth";
+  first.frequency.setValueAtTime(frequency,at); second.frequency.setValueAtTime(frequency,at);
+  first.detune.setValueAtTime(-7,at); second.detune.setValueAtTime(7,at);
+  first.connect(filter); second.connect(filter); filter.connect(envelope).connect(instance.master);
+  instance.sources.add(first); instance.sources.add(second);
+  let vibrato, vibratoDepth;
+  if (duration >= .65) {
+    vibrato = keepAmbientNode(instance,ac.createOscillator()); vibratoDepth = keepAmbientNode(instance,ac.createGain());
+    vibrato.type = "sine"; vibrato.frequency.setValueAtTime(5,at); vibratoDepth.gain.setValueAtTime(8,at);
+    vibrato.connect(vibratoDepth); vibratoDepth.connect(first.detune); vibratoDepth.connect(second.detune);
+    vibrato.start(at); vibrato.stop(at+duration); instance.sources.add(vibrato); group.push(vibrato,vibratoDepth);
+  }
+  first.onended = () => disconnectAmbientGroup(instance,group);
+  first.start(at); second.start(at); first.stop(at+duration); second.stop(at+duration);
+}
+function scheduleMusicStep(instance,step,at) {
+  const bar = Math.floor(step/16), withinBar = step%16, evenBarPairEnd = bar%2 === 1;
+  if (withinBar === 0) playAmbientKick(instance,1,at);
+  else if (withinBar === 4 || withinBar === 12) playAmbientKick(instance,.48,at);
+  if (evenBarPairEnd && (withinBar === 14 || withinBar === 15)) playAmbientKick(instance,withinBar === 14 ? .72 : .9,at);
+
+  if (bar === 7 && withinBar >= 8) playAmbientSnare(instance,.55+(withinBar-8)*.075,at);
+  else if (withinBar === 2 || withinBar === 6 || withinBar === 10 || withinBar === 14) playAmbientSnare(instance,.7,at);
+
+  const motif = [0,3,7,10,7,12,0,3,7,10,7,12];
+  const motifStep = [0,4,8];
+  const noteIndex = motifStep.indexOf(withinBar);
+  if (noteIndex >= 0) {
+    const phraseBar = bar%4, pitch = motif[phraseBar*3+noteIndex], upperHalf = bar >= 4;
+    const midi = 62+pitch+(upperHalf ? 12 : 0), frequency = 440*Math.pow(2,(midi-69)/12);
+    const duration = noteIndex === 2 ? (bar === 7 ? 1.42 : .86) : .34;
+    const volume = upperHalf ? .30 : .19;
+    playAmbientBrass(instance,frequency,duration,volume,at);
+    if (!upperHalf) playAmbientBrass(instance,frequency/2,duration,volume*.55,at);
+  }
+  if (withinBar === 0 && bar%2 === 0) {
+    const bassNotes = [146.83,110,146.83,110];
+    playAmbientBrass(instance,bassNotes[bar/2],3.98,.065,at);
+  }
 }
 function scheduleHomeAmbience(instance) {
-  let beat = 0;
-  const drum = () => {
+  const scheduler = () => {
     if (homeAmbience !== instance) return;
-    playAmbientKick(instance,1);
-    ambientTimeout(instance,() => playAmbientKick(instance,.34),170);
-    beat++; ambientTimeout(instance,drum,900);
+    const now = ac.currentTime, horizon = now+instance.lookAhead;
+    while (instance.epoch+instance.nextStep*instance.stepSeconds < now-.04) instance.nextStep++;
+    while (instance.epoch+instance.nextStep*instance.stepSeconds < horizon) {
+      const at = instance.epoch+instance.nextStep*instance.stepSeconds;
+      scheduleMusicStep(instance,instance.nextStep%instance.loopSteps,at);
+      instance.nextStep++;
+    }
+    while (instance.nextExplosionAt < horizon) {
+      if (instance.nextExplosionAt >= now-.02) playAmbientNoiseAt(instance,1.15,"lowpass",260,.15,instance.nextExplosionAt,.75);
+      instance.nextExplosionAt += 4+Math.random()*4;
+    }
+    while (instance.nextGunfireAt < horizon) {
+      if (instance.nextGunfireAt >= now-.02) {
+        const clicks = 3+Math.floor(Math.random()*4);
+        for (let i=0;i<clicks;i++) playAmbientNoiseAt(instance,.028,"highpass",2300,.025,instance.nextGunfireAt+i*.065,.7);
+      }
+      instance.nextGunfireAt += 6+Math.random()*6;
+    }
+    ambientTimeout(instance,scheduler,25);
   };
-  const rumble = () => {
-    if (homeAmbience !== instance) return;
-    playAmbientNoise(instance,2.7,"lowpass",175,.11);
-    ambientTimeout(instance,rumble,3000+Math.random()*4000);
-  };
-  const gunfire = () => {
-    if (homeAmbience !== instance) return;
-    const clicks = 3+Math.floor(Math.random()*4);
-    for (let i=0;i<clicks;i++) ambientTimeout(instance,() => playAmbientNoise(instance,.035,"highpass",1500,.045),i*(85+Math.random()*35));
-    ambientTimeout(instance,gunfire,7000+Math.random()*8000);
-  };
-  const tension = () => {
-    if (homeAmbience !== instance) return;
-    const now = ac.currentTime;
-    instance.tension.frequency.cancelScheduledValues(now);
-    instance.tension.frequency.setValueAtTime(46,now);
-    instance.tension.frequency.linearRampToValueAtTime(88,now+16);
-    ambientTimeout(instance,tension,16000);
-  };
-  drum(); ambientTimeout(instance,rumble,3000+Math.random()*4000);
-  ambientTimeout(instance,gunfire,5000+Math.random()*5000); tension();
+  scheduler();
 }
 function startHomeAmbience() {
   if (location.protocol === "file:" || muted || !titleOverlayDismissed || !document.body.classList.contains("home-screen")) return;
@@ -315,28 +364,33 @@ function startHomeAmbience() {
   try {
     const context = makeAudioContext(); if (!context) return;
     if (context.state === "suspended") { const resumed = context.resume(); if (resumed && resumed.catch) resumed.catch(() => {}); }
-    const master = context.createGain(), now = context.currentTime;
-    master.gain.setValueAtTime(0,now); master.gain.linearRampToValueAtTime(.25,now+1); master.connect(context.destination);
-    const instance = homeAmbience = {master,nodes:new Set(),sources:new Set(),timers:new Set(),noise:null,tension:null,startedAt:now};
-    keepAmbientNode(instance,master);
-    const noiseLength = Math.floor(context.sampleRate*3), noise = context.createBuffer(1,noiseLength,context.sampleRate), samples = noise.getChannelData(0);
+    const master = context.createGain(), compressor = context.createDynamicsCompressor(), now = context.currentTime;
+    compressor.threshold.setValueAtTime(-18,now); compressor.knee.setValueAtTime(12,now);
+    compressor.ratio.setValueAtTime(4,now); compressor.attack.setValueAtTime(.003,now); compressor.release.setValueAtTime(.25,now);
+    master.gain.setValueAtTime(0,now); master.gain.linearRampToValueAtTime(.8,now+1);
+    master.connect(compressor).connect(context.destination);
+    const instance = homeAmbience = {
+      master,compressor,nodes:new Set(),sources:new Set(),timers:new Set(),noise:null,
+      startedAt:now,epoch:now+.05,stepSeconds:.125,lookAhead:.15,nextStep:0,loopSteps:128,
+      nextExplosionAt:now+4+Math.random()*4,nextGunfireAt:now+6+Math.random()*6
+    };
+    keepAmbientNode(instance,master); keepAmbientNode(instance,compressor);
+    const noiseLength = Math.floor(context.sampleRate*2), noise = context.createBuffer(1,noiseLength,context.sampleRate), samples = noise.getChannelData(0);
     for (let i=0;i<samples.length;i++) samples[i] = Math.random()*2-1;
     instance.noise = noise;
 
     const droneFilter = keepAmbientNode(instance,context.createBiquadFilter()), droneGain = keepAmbientNode(instance,context.createGain());
-    droneFilter.type = "lowpass"; droneFilter.frequency.setValueAtTime(125,now); droneGain.gain.setValueAtTime(.022,now);
+    droneFilter.type = "lowpass"; droneFilter.frequency.setValueAtTime(130,now); droneGain.gain.setValueAtTime(.012,now);
     droneFilter.connect(droneGain).connect(master);
     const low = keepAmbientNode(instance,context.createOscillator()), high = keepAmbientNode(instance,context.createOscillator());
     low.type = "sawtooth"; low.frequency.setValueAtTime(43,now); low.detune.setValueAtTime(-4,now);
     high.type = "sine"; high.frequency.setValueAtTime(56,now); high.detune.setValueAtTime(5,now);
     low.connect(droneFilter); high.connect(droneFilter); low.start(now); high.start(now);
     const swell = keepAmbientNode(instance,context.createOscillator()), swellDepth = keepAmbientNode(instance,context.createGain());
-    swell.type = "sine"; swell.frequency.setValueAtTime(.055,now); swellDepth.gain.setValueAtTime(.008,now);
+    swell.type = "sine"; swell.frequency.setValueAtTime(.04,now); swellDepth.gain.setValueAtTime(.004,now);
     swell.connect(swellDepth).connect(droneGain.gain); swell.start(now);
     instance.sources.add(low); instance.sources.add(high); instance.sources.add(swell);
-    const tensionGain = keepAmbientNode(instance,context.createGain()), tension = instance.tension = keepAmbientNode(instance,context.createOscillator());
-    tension.type = "sine"; tension.frequency.setValueAtTime(46,now); tensionGain.gain.setValueAtTime(.006,now);
-    tension.connect(tensionGain).connect(master); tension.start(now); instance.sources.add(tension);
+    instance.stepSeconds = 60/120/4; instance.loopSteps = 8*4*4;
     scheduleHomeAmbience(instance);
   } catch (e) { stopHomeAmbience(true); }
 }
@@ -357,7 +411,7 @@ function stopHomeAmbience(immediate=false) {
   } else if (typeof instance.master.gain.cancelAndHoldAtTime === "function") instance.master.gain.cancelAndHoldAtTime(now);
   else {
     instance.master.gain.cancelScheduledValues(now);
-    instance.master.gain.setValueAtTime(Math.max(0,Math.min(.25,(now-instance.startedAt)*.25)),now);
+    instance.master.gain.setValueAtTime(Math.max(0,Math.min(.8,(now-instance.startedAt)*.8)),now);
   }
   if (!immediate) instance.master.gain.linearRampToValueAtTime(0,now+.8);
   if (immediate) { disposeHomeAmbience(instance); return; }
