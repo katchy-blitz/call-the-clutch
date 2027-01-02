@@ -41,11 +41,19 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--cyan);outline-o
 #flash{position:absolute;inset:0;z-index:3;display:flex;align-items:center;justify-content:center;pointer-events:none;text-align:center}
 #flash span{font:italic 700 clamp(3.5rem,17vw,10rem)/1 var(--disp);text-transform:uppercase;animation:slam 1.3s ease-out forwards;text-shadow:0 0 50px currentColor}
 @keyframes slam{0%{transform:scale(2.6);opacity:0}18%{transform:scale(1);opacity:1}75%{transform:scale(1.04);opacity:1}100%{transform:scale(1.1);opacity:0}}
+#title-overlay{position:fixed;inset:0;z-index:10;width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(28px,7vh,64px);padding:24px;clip-path:none;border:0;background:radial-gradient(ellipse at center,#182550 0%,#090f23 56%,#050815 100%);text-align:center}
+#title-overlay[hidden]{display:none}
+.title-overlay-name{font:italic 700 clamp(2.6rem,10vw,6.6rem)/.95 var(--disp);text-transform:uppercase;text-shadow:0 0 40px rgba(55,230,255,.4)}
+.title-overlay-name em{color:var(--gold)}
+.title-overlay-prompt{color:var(--cyan);font:700 clamp(1.1rem,3vw,1.7rem) var(--disp);letter-spacing:.2em;animation:title-pulse 1.5s ease-in-out infinite}
+@keyframes title-pulse{50%{opacity:.42;transform:scale(.97)}}
+@media(prefers-reduced-motion:reduce){.title-overlay-prompt{animation:none}}
 ol{list-style:none;padding:0;margin:0;width:min(100%,340px);font:600 1.1rem var(--disp);background:rgba(7,10,26,.8)}
 ol li{display:flex;justify-content:space-between;padding:5px 12px;border-bottom:1px solid #2a3266}
 input{font:700 1.4rem var(--disp);width:6ch;text-align:center;text-transform:uppercase;background:var(--bg);color:var(--fg);border:2px solid var(--gold);padding:8px}
 .row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
 #mute{position:absolute;right:max(10px,env(safe-area-inset-right,0px));top:44%;z-index:4;font-size:.8rem;padding:8px 14px;opacity:.75}
+body.home-screen #mute{top:10px;z-index:6}
 #rules{position:absolute;inset:0;z-index:5;overflow:auto;background:rgba(7,10,26,.86);padding-block:24px;padding-inline:max(16px,env(safe-area-inset-left,0px)) max(16px,env(safe-area-inset-right,0px));text-align:center}
 #rules .wrap{max-width:760px;margin:0 auto;display:flex;flex-direction:column;align-items:center;gap:18px}
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:24px;text-align:left;width:100%}
@@ -178,12 +186,13 @@ body.clutch-final-layout #bottom{max-height:none;overflow:visible}
 }
 </style>
 <div id="stage">
+  <button id="title-overlay" aria-label="Start Call the Clutch and enable battle ambience" hidden><span class="title-overlay-name">Call the <em>Clutch</em></span><span class="title-overlay-prompt">TAP TO START</span></button>
   <canvas id="arena" role="img" aria-label="Arena seen from above and behind"></canvas>
   <div id="top" aria-live="polite"></div>
   <div id="flash"></div>
   <div id="clutch-tutorial" hidden></div>
   <div id="rules" hidden></div>
-  <button id="mute">Sound on</button>
+  <button id="mute" aria-label="Toggle sound" aria-pressed="false">Sound on</button>
   <div id="bottom"></div>
 </div>
 <script src="practice-rounds.js"></script>
@@ -212,7 +221,176 @@ try { clutchTutorialSeen = localStorage.getItem("ctc-clutch-tutorial") === "done
 try { clutchIntroSeen = localStorage.getItem("ctc-clutch-intro") === "done"; } catch (e) {}
 
 /* sound */
-let ac, muted = false;
+let ac, muted = false, titleOverlayDismissed = location.protocol === "file:", homeAmbience = null, fadingHomeAmbience = null, homeAmbienceFadeTimer = null;
+function makeAudioContext() {
+  if (!ac) {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (AudioContextClass) ac = new AudioContextClass();
+  }
+  return ac;
+}
+function ambientTimeout(instance, callback, delay) {
+  const timer = setTimeout(() => {
+    instance.timers.delete(timer);
+    if (homeAmbience === instance) callback();
+  },delay);
+  instance.timers.add(timer);
+  return timer;
+}
+function keepAmbientNode(instance,node) {
+  instance.nodes.add(node);
+  return node;
+}
+function disconnectAmbientGroup(instance,nodes) {
+  nodes.forEach(node => {
+    instance.nodes.delete(node); instance.sources.delete(node);
+    try { node.disconnect(); } catch (e) {}
+  });
+}
+function disposeHomeAmbience(instance) {
+  instance.sources.forEach(source => { try { source.stop(); } catch (e) {} });
+  instance.nodes.forEach(node => { try { node.disconnect(); } catch (e) {} });
+  instance.sources.clear(); instance.nodes.clear();
+}
+function playAmbientNoise(instance,duration,filterType,cutoff,volume) {
+  const now = ac.currentTime, source = keepAmbientNode(instance,ac.createBufferSource());
+  const filter = keepAmbientNode(instance,ac.createBiquadFilter()), envelope = keepAmbientNode(instance,ac.createGain());
+  const group = [source,filter,envelope];
+  source.buffer = instance.noise;
+  filter.type = filterType; filter.frequency.setValueAtTime(cutoff,now);
+  envelope.gain.setValueAtTime(volume,now); envelope.gain.exponentialRampToValueAtTime(.001,now+duration);
+  source.connect(filter).connect(envelope).connect(instance.master);
+  instance.sources.add(source);
+  source.onended = () => disconnectAmbientGroup(instance,group);
+  source.start(now); source.stop(now+duration);
+}
+function playAmbientKick(instance,strength=1) {
+  const now = ac.currentTime, source = keepAmbientNode(instance,ac.createOscillator()), envelope = keepAmbientNode(instance,ac.createGain());
+  const group = [source,envelope];
+  source.type = "sine"; source.frequency.setValueAtTime(76,now); source.frequency.exponentialRampToValueAtTime(42,now+.17);
+  envelope.gain.setValueAtTime(.2*strength,now); envelope.gain.exponentialRampToValueAtTime(.001,now+.19);
+  source.connect(envelope).connect(instance.master); instance.sources.add(source);
+  source.onended = () => disconnectAmbientGroup(instance,group);
+  source.start(now); source.stop(now+.2);
+  playAmbientNoise(instance,.045,"lowpass",210,.045*strength);
+}
+function scheduleHomeAmbience(instance) {
+  let beat = 0;
+  const drum = () => {
+    if (homeAmbience !== instance) return;
+    playAmbientKick(instance,1);
+    ambientTimeout(instance,() => playAmbientKick(instance,.34),170);
+    beat++; ambientTimeout(instance,drum,900);
+  };
+  const rumble = () => {
+    if (homeAmbience !== instance) return;
+    playAmbientNoise(instance,2.7,"lowpass",175,.11);
+    ambientTimeout(instance,rumble,3000+Math.random()*4000);
+  };
+  const gunfire = () => {
+    if (homeAmbience !== instance) return;
+    const clicks = 3+Math.floor(Math.random()*4);
+    for (let i=0;i<clicks;i++) ambientTimeout(instance,() => playAmbientNoise(instance,.035,"highpass",1500,.045),i*(85+Math.random()*35));
+    ambientTimeout(instance,gunfire,7000+Math.random()*8000);
+  };
+  const tension = () => {
+    if (homeAmbience !== instance) return;
+    const now = ac.currentTime;
+    instance.tension.frequency.cancelScheduledValues(now);
+    instance.tension.frequency.setValueAtTime(46,now);
+    instance.tension.frequency.linearRampToValueAtTime(88,now+16);
+    ambientTimeout(instance,tension,16000);
+  };
+  drum(); ambientTimeout(instance,rumble,3000+Math.random()*4000);
+  ambientTimeout(instance,gunfire,5000+Math.random()*5000); tension();
+}
+function startHomeAmbience() {
+  if (location.protocol === "file:" || muted || !titleOverlayDismissed || !document.body.classList.contains("home-screen")) return;
+  if (homeAmbience) return;
+  if (homeAmbienceFadeTimer !== null) {
+    clearTimeout(homeAmbienceFadeTimer); homeAmbienceFadeTimer = null;
+    if (fadingHomeAmbience) disposeHomeAmbience(fadingHomeAmbience);
+    fadingHomeAmbience = null;
+  }
+  try {
+    const context = makeAudioContext(); if (!context) return;
+    if (context.state === "suspended") { const resumed = context.resume(); if (resumed && resumed.catch) resumed.catch(() => {}); }
+    const master = context.createGain(), now = context.currentTime;
+    master.gain.setValueAtTime(0,now); master.gain.linearRampToValueAtTime(.25,now+1); master.connect(context.destination);
+    const instance = homeAmbience = {master,nodes:new Set(),sources:new Set(),timers:new Set(),noise:null,tension:null,startedAt:now};
+    keepAmbientNode(instance,master);
+    const noiseLength = Math.floor(context.sampleRate*3), noise = context.createBuffer(1,noiseLength,context.sampleRate), samples = noise.getChannelData(0);
+    for (let i=0;i<samples.length;i++) samples[i] = Math.random()*2-1;
+    instance.noise = noise;
+
+    const droneFilter = keepAmbientNode(instance,context.createBiquadFilter()), droneGain = keepAmbientNode(instance,context.createGain());
+    droneFilter.type = "lowpass"; droneFilter.frequency.setValueAtTime(125,now); droneGain.gain.setValueAtTime(.022,now);
+    droneFilter.connect(droneGain).connect(master);
+    const low = keepAmbientNode(instance,context.createOscillator()), high = keepAmbientNode(instance,context.createOscillator());
+    low.type = "sawtooth"; low.frequency.setValueAtTime(43,now); low.detune.setValueAtTime(-4,now);
+    high.type = "sine"; high.frequency.setValueAtTime(56,now); high.detune.setValueAtTime(5,now);
+    low.connect(droneFilter); high.connect(droneFilter); low.start(now); high.start(now);
+    const swell = keepAmbientNode(instance,context.createOscillator()), swellDepth = keepAmbientNode(instance,context.createGain());
+    swell.type = "sine"; swell.frequency.setValueAtTime(.055,now); swellDepth.gain.setValueAtTime(.008,now);
+    swell.connect(swellDepth).connect(droneGain.gain); swell.start(now);
+    instance.sources.add(low); instance.sources.add(high); instance.sources.add(swell);
+    const tensionGain = keepAmbientNode(instance,context.createGain()), tension = instance.tension = keepAmbientNode(instance,context.createOscillator());
+    tension.type = "sine"; tension.frequency.setValueAtTime(46,now); tensionGain.gain.setValueAtTime(.006,now);
+    tension.connect(tensionGain).connect(master); tension.start(now); instance.sources.add(tension);
+    scheduleHomeAmbience(instance);
+  } catch (e) { stopHomeAmbience(true); }
+}
+function stopHomeAmbience(immediate=false) {
+  const instance = homeAmbience;
+  if (!instance) {
+    if (immediate && fadingHomeAmbience) {
+      clearTimeout(homeAmbienceFadeTimer); homeAmbienceFadeTimer = null;
+      disposeHomeAmbience(fadingHomeAmbience); fadingHomeAmbience = null;
+    }
+    return;
+  }
+  homeAmbience = null;
+  instance.timers.forEach(clearTimeout); instance.timers.clear();
+  const now = ac.currentTime;
+  if (immediate) {
+    instance.master.gain.cancelScheduledValues(now); instance.master.gain.setValueAtTime(0,now);
+  } else if (typeof instance.master.gain.cancelAndHoldAtTime === "function") instance.master.gain.cancelAndHoldAtTime(now);
+  else {
+    instance.master.gain.cancelScheduledValues(now);
+    instance.master.gain.setValueAtTime(Math.max(0,Math.min(.25,(now-instance.startedAt)*.25)),now);
+  }
+  if (!immediate) instance.master.gain.linearRampToValueAtTime(0,now+.8);
+  if (immediate) { disposeHomeAmbience(instance); return; }
+  fadingHomeAmbience = instance;
+  homeAmbienceFadeTimer = setTimeout(() => {
+    if (fadingHomeAmbience !== instance) return;
+    homeAmbienceFadeTimer = null; fadingHomeAmbience = null; disposeHomeAmbience(instance);
+  },800);
+}
+function enterHomeScreen() {
+  document.body.classList.add("home-screen");
+  const overlay = $("title-overlay");
+  if (location.protocol !== "file:" && !titleOverlayDismissed) { overlay.hidden = false; if (overlay.focus) overlay.focus({preventScroll:true}); stopHomeAmbience(true); }
+  else { overlay.hidden = true; startHomeAmbience(); }
+}
+function leaveHomeScreen() {
+  document.body.classList.remove("home-screen");
+  const overlay = $("title-overlay"); if (overlay) overlay.hidden = true;
+  stopHomeAmbience();
+}
+function dismissTitleOverlay() {
+  const overlay = $("title-overlay");
+  if (!overlay || overlay.hidden || location.protocol === "file:") return;
+  overlay.hidden = true; titleOverlayDismissed = true; startHomeAmbience();
+}
+function toggleSound() {
+  muted = !muted;
+  const button = $("mute"); button.textContent = muted ? "Sound off" : "Sound on"; button.setAttribute("aria-pressed",String(muted));
+  if (muted) stopHomeAmbience(true);
+  else if (document.body.classList.contains("home-screen")) startHomeAmbience();
+}
+const titleOverlay = $("title-overlay");
+if (titleOverlay) titleOverlay.onclick = dismissTitleOverlay;
 function tone(f, dur, type="sine", vol=.2, to=f, delay=0) {
   if (muted || !ac) return;
   const o = ac.createOscillator(), a = ac.createGain(), t = ac.currentTime + delay;
@@ -227,7 +405,7 @@ let secsLeft = 99;
   if (timerActive) { tone(62,.16,"sine",hot?.8:.45,40); tone(55,.18,"sine",hot?.55:.3,38,hot?.13:.22); }
   setTimeout(heart,timerActive ? gap : 200);
 })();
-$("mute").onclick = () => { muted = !muted; $("mute").textContent = muted ? "Sound off" : "Sound on"; };
+$("mute").onclick = toggleSound;
 
 /* arena */
 function size() { const d = Math.min(devicePixelRatio || 1, 2); W = cv.clientWidth; H = cv.clientHeight; cv.width = W*d; cv.height = H*d; g.setTransform(d,0,0,d,0,0); }
@@ -734,12 +912,15 @@ function home() {
   $("how-to-play").onclick = event => { event.preventDefault(); showClutchIntro(startClutch); };
   const boothStart = $("booth-start");
   if (boothStart) boothStart.onclick = showBoothOptions;
+  enterHomeScreen();
 }
 function startGuess() {
+  leaveHomeScreen();
   try { ac = ac || new AudioContext(); ac.resume(); } catch (e) {}
   const rules = $("rules"); rules.hidden = true; deck = makeDeck(); n = score = streak = 0; round();
 }
 function showBoothOptions() {
+  leaveHomeScreen();
   const rules = $("rules"); rules.hidden = false;
   rules.innerHTML = `<div class="wrap"><h1>Booth <em>vs You</em></h1><p>Choose how the crowd plays this booth.</p>
     <div class="mode-options"><button id="start-classic-booth">They Win or They Lose<small>Classic crowd call and replay</small></button>
@@ -765,6 +946,7 @@ function loadClutchStats() {
   return clutchStatsPromise;
 }
 function showClutchIntro(onStart) {
+  leaveHomeScreen();
   const rules = $("rules"); rules.hidden = false; rules.scrollTop = 0;
   const config = clutchEngine.CLUTCH_DIFFICULTY_CONFIG;
   const counterRows = Object.values(config.moves).map(move => `<tr><td>${move.label}</td><td>${config.plans[move.beats].counterLabel}</td><td>${config.plans[move.neutral].counterLabel}</td><td>${config.plans[move.loses].counterLabel}</td></tr>`).join("");
@@ -787,6 +969,7 @@ function showClutchIntro(onStart) {
   };
 }
 function startClutch() {
+  leaveHomeScreen();
   if (!clutchEngine || !clutchConfig) {
     $("rules").hidden = true; top_.innerHTML = "<h2>Be the Clutch unavailable</h2><p>The shared rules could not load.</p>";
     bottom.innerHTML = `<button class="go" id="clutch-back">Back</button>`; $("clutch-back").onclick = home; return;
@@ -795,6 +978,7 @@ function startClutch() {
   launchClutch();
 }
 function launchClutch() {
+  leaveHomeScreen();
   try { ac = ac || new AudioContext(); ac.resume(); } catch (e) {}
   document.body.classList.add("clutch-layout"); size();
   loadClutchStats(); clutchRunResults = newClutchRunResults(); clutchCountedLevels = new Set();
@@ -1037,6 +1221,7 @@ function syncBoothClutchDisplay(active,data,previous,newRound) {
   if (newRound) { active.clutchResolvedPlans = null; active.clutchFeedback = ""; }
 }
 async function createBooth(gameType,buttonId) {
+  leaveHomeScreen();
   const button = $(buttonId); if (button) button.disabled = true;
   try {
     try { ac = ac || new AudioContext(); ac.resume(); } catch (e) {}
@@ -1296,6 +1481,10 @@ function finish() {
   };
   idle = setTimeout(home, 45000);
 }
-addEventListener("keydown", e => { if (deck && (e.key === "1" || e.key === "2")) call(+e.key - 1); });
+addEventListener("keydown", e => {
+  const overlay = $("title-overlay");
+  if (overlay && !overlay.hidden) { if (e.key !== "Tab") e.preventDefault(); dismissTitleOverlay(); return; }
+  if (deck && (e.key === "1" || e.key === "2")) call(+e.key - 1);
+});
 size(); home(); requestAnimationFrame(draw);
 </script>

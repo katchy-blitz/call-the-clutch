@@ -9,10 +9,139 @@ const html = fs.readFileSync(path.join(__dirname,"index.html"),"utf8");
 const inlineScript = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const phoneHtml = fs.readFileSync(path.join(__dirname,"phone.html"),"utf8");
 const phoneScript = phoneHtml.match(/<script>([\s\S]*?)<\/script>/)[1];
+const ambienceSource = inlineScript.slice(inlineScript.indexOf("/* sound */"),inlineScript.indexOf("let secsLeft = 99;"));
+
+function makeAmbienceHarness(protocol="https:") {
+  let nextTimer = 0;
+  const timers = new Map(), contexts = [], classes = new Set(["home-screen"]);
+  class MockParam {
+    constructor() { this.value = 0; this.events = []; }
+    setValueAtTime(value,time) { this.value = value; this.events.push(["set",value,time]); }
+    linearRampToValueAtTime(value,time) { this.value = value; this.events.push(["linear",value,time]); }
+    exponentialRampToValueAtTime(value,time) { this.value = value; this.events.push(["exponential",value,time]); }
+    cancelScheduledValues(time) { this.events.push(["cancel",time]); }
+  }
+  class MockNode {
+    constructor(kind) {
+      this.kind = kind; this.connections = []; this.gain = new MockParam(); this.frequency = new MockParam();
+      this.detune = new MockParam(); this.stops = 0; this.starts = 0; this.disconnected = false;
+    }
+    connect(target) { this.connections.push(target); return target; }
+    disconnect() { this.disconnected = true; }
+    start() { this.starts++; }
+    stop() { this.stops++; }
+  }
+  class MockAudioContext {
+    constructor() { this.state = "suspended"; this.sampleRate = 8000; this.currentTime = 10; this.destination = {}; this.nodes = []; this.resumeCount = 0; contexts.push(this); }
+    createGain() { return this.addNode("gain"); }
+    createOscillator() { return this.addNode("oscillator"); }
+    createBiquadFilter() { return this.addNode("filter"); }
+    createBufferSource() { return this.addNode("buffer-source"); }
+    createBuffer(channels,length) {
+      const channel = new Float32Array(length);
+      return {getChannelData:index => index === 0 && channels === 1 ? channel : new Float32Array(length)};
+    }
+    addNode(kind) { const node = new MockNode(kind); this.nodes.push(node); return node; }
+    resume() { this.resumeCount++; this.state = "running"; return Promise.resolve(); }
+  }
+  const overlay = {hidden:true,onclick:null,focused:false,focus() { this.focused = true; }};
+  const mute = {textContent:"Sound on",onclick:null,attributes:{},setAttribute(name,value) { this.attributes[name] = value; }};
+  const document = {body:{classList:{add:name => classes.add(name),remove:name => classes.delete(name),contains:name => classes.has(name)}}};
+  const context = {
+    location:{protocol},window:{AudioContext:MockAudioContext},document,
+    $:id => id === "title-overlay" ? overlay : id === "mute" ? mute : null,
+    setTimeout(callback,delay) { const id = ++nextTimer; timers.set(id,{callback,delay}); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    Math
+  };
+  vm.createContext(context);
+  vm.runInContext(ambienceSource,context);
+  mute.onclick = context.toggleSound;
+  return {
+    context,overlay,mute,timers,contexts,
+    ambience:() => vm.runInContext("homeAmbience",context),
+    runTimer(delay) {
+      const entry = [...timers.entries()].find(([,timer]) => timer.delay === delay);
+      assert.ok(entry,`expected a timer after ${delay}ms`);
+      timers.delete(entry[0]); entry[1].callback();
+    }
+  };
+}
 
 test("main and phone pages include an SVG favicon",() => {
   assert.match(html,/<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/);
   assert.match(phoneHtml,/<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml,/);
+});
+
+test("home title overlay is an accessible gesture gate and respects reduced motion",() => {
+  assert.match(html,/<button id="title-overlay" aria-label="[^"]+" hidden>[\s\S]*?TAP TO START[\s\S]*?<\/button>/);
+  assert.match(html,/#title-overlay\[hidden\]\{display:none\}/);
+  assert.match(html,/@media\(prefers-reduced-motion:reduce\)\{\.title-overlay-prompt\{animation:none\}\}/);
+  assert.match(inlineScript,/addEventListener\("keydown",\s*e\s*=>\s*\{\s*const overlay = \$\("title-overlay"\);\s*if \(overlay && !overlay\.hidden\) \{ if \(e\.key !== "Tab"\) e\.preventDefault\(\); dismissTitleOverlay\(\);/);
+  const harness = makeAmbienceHarness();
+  harness.context.enterHomeScreen();
+  assert.equal(harness.overlay.hidden,false,"the first home screen reveals the overlay");
+  assert.equal(harness.overlay.focused,true,"the full-screen button receives keyboard focus");
+  assert.equal(harness.contexts.length,0,"home load alone must not create an AudioContext");
+  harness.overlay.onclick();
+  assert.equal(harness.overlay.hidden,true);
+  assert.equal(harness.contexts.length,1,"the overlay gesture unlocks audio");
+  assert.equal(harness.contexts[0].resumeCount,1);
+  assert.ok(harness.ambience());
+});
+
+test("generated home ambience fades out on mode entry and restarts on return",() => {
+  for (const transition of [
+    /function startGuess\(\)\s*\{\s*leaveHomeScreen\(\);/,
+    /function showBoothOptions\(\)\s*\{\s*leaveHomeScreen\(\);/,
+    /function showClutchIntro\(onStart\)\s*\{\s*leaveHomeScreen\(\);/,
+    /function createBooth\(gameType,buttonId\)\s*\{\s*leaveHomeScreen\(\);/
+  ]) assert.match(inlineScript,transition);
+  const harness = makeAmbienceHarness();
+  harness.context.enterHomeScreen(); harness.overlay.onclick();
+  const first = harness.ambience(), firstMaster = first.master;
+  harness.contexts[0].currentTime = 11;
+  harness.context.leaveHomeScreen();
+  assert.equal(harness.ambience(),null);
+  assert.ok(firstMaster.gain.events.some(event => event[0] === "set" && event[1] === .25 && event[2] === 11),"fade-out begins from the scheduled master level");
+  assert.ok(firstMaster.gain.events.some(event => event[0] === "linear" && event[1] === 0 && event[2] === 11.8),"mode entry ramps the ambience to silence over 0.8 seconds");
+  harness.runTimer(800);
+  assert.equal(first.nodes.size,0,"the faded graph is disconnected");
+  assert.ok(harness.contexts[0].nodes.every(node => node.disconnected),"all audio nodes are cleaned up");
+  harness.context.enterHomeScreen();
+  assert.ok(harness.ambience(),"returning home starts a fresh ambience graph");
+  assert.equal(harness.overlay.hidden,true,"the one-time title overlay does not return");
+  assert.notEqual(harness.ambience().master,firstMaster);
+});
+
+test("home Sound control immediately silences generated ambience and only restarts it at home",() => {
+  assert.match(inlineScript,/\$\("mute"\)\.onclick = toggleSound/);
+  const harness = makeAmbienceHarness();
+  harness.context.enterHomeScreen(); harness.overlay.onclick();
+  const instance = harness.ambience();
+  harness.mute.onclick();
+  assert.equal(harness.mute.textContent,"Sound off");
+  assert.equal(harness.mute.attributes["aria-pressed"],"true");
+  assert.equal(harness.ambience(),null);
+  assert.equal(instance.master.gain.value,0,"mute sets master gain to zero immediately");
+  assert.equal(instance.nodes.size,0,"mute disconnects all ambience nodes immediately");
+  harness.context.leaveHomeScreen();
+  harness.mute.onclick();
+  assert.equal(harness.mute.textContent,"Sound on");
+  assert.equal(harness.ambience(),null,"unmuting in a game does not start menu ambience");
+  harness.context.enterHomeScreen();
+  assert.ok(harness.ambience(),"unmuted ambience starts again only after returning home");
+});
+
+test("file pages skip the title overlay and ambience; audio uses no files or external sources",() => {
+  const harness = makeAmbienceHarness("file:");
+  harness.context.enterHomeScreen();
+  assert.equal(harness.overlay.hidden,true);
+  assert.equal(harness.contexts.length,0);
+  assert.doesNotMatch(html,/<audio\b/i);
+  assert.doesNotMatch(ambienceSource,/https?:\/\/|\.(?:mp3|wav|ogg|m4a|aac)\b/i);
+  assert.match(ambienceSource,/createBuffer\(1,noiseLength/);
+  assert.match(ambienceSource,/createOscillator\(\)/);
 });
 
 function functionSlice(start,end) {
@@ -634,7 +763,7 @@ test("solo launches and booth rooms each start with independent empty tallies",a
   const context = {
     clutchRunResults:{1:{played:2,wins:1},2:{played:1,wins:0},3:{played:0,wins:0}},
     clutchCountedLevels:new Set([1,2]),clutchLevel:4,clutchRunScore:900,clutchStreak:3,clutchFeedback:"old",
-    clutchTutorialSeen:true,document:{body:{classList:{add(){}}}},size(){},loadClutchStats(){},
+    clutchTutorialSeen:true,document:{body:{classList:{add(){}}}},size(){},loadClutchStats(){},leaveHomeScreen(){},
     $:id => id === "rules" ? {hidden:false} : null,startClutchRound(){},
     fetch:async () => ({ok:true,json:async () => ({roomCode:"AB12CD",screenToken:"synthetic"})}),
     booth:null,top_:{innerHTML:""},bottom:{innerHTML:""},mode:"home",scene:null,ROUNDS:[{}],
@@ -760,7 +889,7 @@ test("first clutch start waits for one intro Start and the home link can reopen 
     clutchEngine,clutchConfig:clutchEngine.CLUTCH_DIFFICULTY_CONFIG,clutchIntroSeen:false,
     launches:0,
     localStorage:{getItem:key => values.get(key) || null,setItem:(key,value) => values.set(key,value)},
-    document:{body:{classList:{add(){}}}},
+    document:{body:{classList:{add(){}}}},leaveHomeScreen(){},
     $:id => id === "rules" ? rules : id === "start-clutch-intro" ? startButton : null
   };
   vm.createContext(context);
